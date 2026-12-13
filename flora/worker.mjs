@@ -18,7 +18,7 @@ async function processJob(ref){
  const job=await db.runTransaction(async t=>{
   const j=(await t.get(ref)).data()
   if(!j||!(j.status==='queued'||(j.status==='running'&&!active(j))))return
-  if((j.attempts||0)>=3){t.update(ref,{status:'failed',error:'Attempt limit reached. Please start a new study.'});return}
+  if((j.attempts||0)>=3){t.update(ref,{status:'failed',error:'Attempt limit reached. Please start a new request.'});return}
   const image=['generate','edit'].includes(j.kind)
   const count=image?Math.max(1,Math.min(5,Math.floor(j.count)||1)):1
   const usage=col('usage').doc(new Date().toISOString().slice(0,10))
@@ -46,7 +46,7 @@ async function processJob(ref){
   const preferences=(await rows(col('preferences').orderBy('created','desc').limit(12))).map(p=>String(p.text).slice(0,500))
   const history=(await rows(col('jobs').where('threadId','==',job.threadId).limit(80)))
     .filter(p=>p.status==='done'&&p.created<job.created).sort((a,b)=>a.created-b.created).slice(-6)
-    .map(p=>[p.prompt,p.reply?.slice(0,1500)])
+    .map(p=>[p.prompt,(p.englishReply||p.reply)?.slice(0,1500)])
   for(let index=0;index<job.count;index++){
    const id=ref.id+'-'+index
    const result=col('receipts').doc(id)
@@ -63,7 +63,7 @@ async function processJob(ref){
     if(!await own(t))return false
     if(output.bytes){
      t.create(col('assets').doc(id),{bytes:output.bytes,created:Date.now()})
-     t.create(col('works').doc(id),{asset:id,thumb:output.thumb,title:output.reply||'Study '+(index+1),
+     t.create(col('works').doc(id),{asset:id,thumb:output.thumb,title:output.reply||'Design '+(index+1),
        created:Date.now(),jobId:ref.id,parentId:job.workId||'',competitionId:job.competitionId||'',favorite:false,portfolio:false,notes:''})
     }
     t.create(result,{...output.receipt,jobId:ref.id,inspiration})
@@ -77,7 +77,7 @@ async function processJob(ref){
   await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'done',finished:Date.now()})})
  }catch(e){
   console.error('Job failed',ref.id,e.code||e.name, e.message?.match(/^(Native turn failed|Expected exactly one native image|Provider disabled|Missing original|Original not found)$/)?.[0]||'')
-  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'failed',error:'The studio could not complete this request. Check the original and retry.'})})
+  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'failed',error:e.message==='Response language'?'An English reply was unavailable. Please try again.':'The studio could not complete this request. Please try again.'})})
  }
 }
 preflight()
