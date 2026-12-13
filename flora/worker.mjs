@@ -1,10 +1,21 @@
 import {randomUUID} from 'node:crypto'
-import {collection,creative,plan} from './interpret.mjs'
-import {studio} from './runtime.mjs'
+import {collection} from './interpret.mjs'
+import {creative,develop,assess} from './creative.mjs'
+import {load,studio} from './runtime.mjs'
 import {settings,preflight,run} from './providers.mjs'
 
 const library=await collection().catch(e=>{console.error('Reference catalogue unavailable',e.code||e.name);return []})
-console.log('Verified museum references',library.length)
+console.log('Live visual discovery. Offline references',library.length)
+const sharp=load('sharp')
+function cap(key){
+ const v=process.env['FLORA_DAILY_'+key]
+ if(v===undefined||v==='')return null
+ if(!/^\d{1,9}$/.test(v))throw Error('Invalid owner usage setting')
+ return Number(v)
+}
+const limits={images:cap('IMAGES'),notes:cap('NOTES')}
+const review=process.env.FLORA_VISUAL_REVIEW!=='off'
+console.log('Owner limits',limits,'visual review',review)
 const root=studio(),db=root.firestore
 const col=n=>root.collection(n)
 const safe=(name,id)=>{
@@ -13,7 +24,7 @@ const safe=(name,id)=>{
 }
 const status=col('admin').doc('providers')
 const profile=Object.fromEntries(Object.entries(settings).map(([k,v])=>[k,v.provider+' · '+v.model]))
-const publish=online=>status.set({...profile,lastSeen:Date.now(),online},{merge:true})
+const publish=online=>status.set({...profile,limits,review,lastSeen:Date.now(),online},{merge:true})
 const rows=async q=>(await q.get()).docs.map(s=>s.data())
 const active=j=>j?.status==='running'&&j.leaseUntil>Date.now()
 async function processJob(ref){
@@ -26,27 +37,24 @@ async function processJob(ref){
   const count=image?Math.max(1,Math.min(5,Math.floor(j.count)||1)):1
   const usage=col('usage').doc(new Date().toISOString().slice(0,10))
   const ledger=await t.get(usage)
-  const key=image?'images':'notes', used=ledger.get(key)||0
-  if(used+count>(image?10:25)){
-    t.update(ref,{status:'failed',error:'Daily studio limit reached. Try tomorrow.'});return
+  const remaining=count-(j.completed||0)
+  const discovery=creative({...j,count})&&remaining>0
+  const charges={images:image?remaining:0,notes:(image?0:remaining)+(discovery?2:0)+(image&&discovery&&review?1:0)}
+  const totals={}
+  for(const key of Object.keys(charges)){
+    totals[key]=(ledger.get(key)||0)+charges[key]
+    if(charges[key]&&limits[key]!==null&&totals[key]>limits[key]){
+      t.update(ref,{status:'failed',error:'The studio owner’s daily '+(key==='images'?'image':'text')+' allowance has been reached.'});return
+    }
   }
   const competition=j.competitionId?(await t.get(safe('competitions',j.competitionId))).data():null
   if(j.competitionId&&!competition){
     t.update(ref,{status:'failed',error:'The class brief is unavailable. Please select a class again.'});return
   }
-  // Allocate with the existing quota transaction. A retry keeps its visual plan.
   const recent=ledger.get('recent')||[]
-  const studies=j.studies||[]
-  if(creative(j)&&!studies.length){
-    for(let i=0;i<count;i++){
-      const study=plan(j,competition,library,recent,ref.id+'-'+i)
-      studies.push(study)
-      recent.push({form:study.form,method:study.method,ids:study.ids})
-    }
-  }
-  t.set(usage,{[key]:used+count,recent:recent.slice(-7)},{merge:true})
-  t.update(ref,{studies,status:'running',lease,leaseUntil:Date.now()+360000,attempts:(j.attempts||0)+1,error:''})
-  return {...j,count,studies,competition}
+  t.set(usage,totals,{merge:true})
+  t.update(ref,{status:'running',phase:discovery?'Finding visual inspiration':'',lease,leaseUntil:Date.now()+360000,attempts:(j.attempts||0)+1,error:''})
+  return {...j,count,competition,usage,recent,discovery,remaining,image}
  })
  if(!job)return
  const own=async t=>{
@@ -64,23 +72,46 @@ async function processJob(ref){
   const preferences=(await rows(col('preferences').orderBy('created','desc').limit(12))).map(p=>String(p.text).slice(0,500))
   const history=(await rows(col('jobs').where('threadId','==',job.threadId).limit(80)))
     .filter(p=>p.status==='done'&&p.created<job.created).sort((a,b)=>a.created-b.created).slice(-6)
-    .map(p=>[p.prompt,(p.englishReply||p.reply)?.slice(0,1500)])
+    .map(p=>[p.prompt,(p.englishReply||p.reply)?.slice(0,1500),
+      Object.values(p.research||{}).map(r=>r.review).filter(Boolean).join(' ').slice(0,1200)])
+  const renew=async phase=>db.runTransaction(async t=>{
+    if(!await own(t))throw Error('Stopped')
+    t.update(ref,{phase,leaseUntil:Date.now()+360000})
+  })
+  const ctx={job,source,inspiration,competition,preferences,history}
+  const reason=async(instruction,refs,photo=null)=>{
+    await renew(refs.length?'Studying the images':'Exploring ideas')
+    return run({instruction,job:{kind:'reason'},source:photo,refs})
+  }
+  const batch=job.discovery?await develop({...ctx,job:{...job,count:job.remaining}},library,job.recent,ref.id,reason):null
+  const finished=[]
   for(let index=0;index<job.count;index++){
    const id=ref.id+'-'+index
    const result=col('receipts').doc(id)
    const next=await db.runTransaction(async t=>{
     if(!await own(t))return 'stop'
     if((await t.get(result)).exists)return 'skip'
-    t.update(ref,{leaseUntil:Date.now()+360000})
+    t.update(ref,{phase:job.image?'Creating design '+(index+1)+' of '+job.count:'Preparing advice',leaseUntil:Date.now()+360000})
     return 'run'
    })
    if(next==='stop')return
    if(next==='skip')continue
-   const study=job.studies[index]
-   const refs=(study?.ids||[]).map(id=>library.find(r=>r.id===id)).filter(Boolean)
-   const output=await run({job,source,inspiration,competition,preferences,history,index,study,refs})
+   const study=batch?.studies[index-(job.completed||0)]
+   const refs=study?.refs||[]
+   const output=await run({...ctx,index,study,refs})
+   const sources=await Promise.all(refs.map(async({title,creator,url,site,bytes,offline})=>({
+    title,creator,url,site,offline:!!offline,preview:'data:image/webp;base64,'+(await sharp(bytes).resize(104,104,{fit:'inside'}).webp({quality:54}).toBuffer()).toString('base64')
+   })))
    const saved=await db.runTransaction(async t=>{
     if(!await own(t))return false
+    if(study){
+      const recent=(await t.get(job.usage)).get('recent')||[]
+      recent.push({concept:study.concept,ids:refs.map(r=>r.id)})
+      t.set(job.usage,{recent:recent.slice(-10)},{merge:true})
+      output.receipt.discovery=batch.evidence
+      output.receipt.translation=study.transfer
+      output.receipt.structure=study.structure
+    }
     if(output.bytes){
      t.create(col('assets').doc(id),{bytes:output.bytes,created:Date.now()})
      t.create(col('works').doc(id),{asset:id,thumb:output.thumb,title:output.reply||'Design '+(index+1),
@@ -90,18 +121,39 @@ async function processJob(ref){
     if(!output.bytes)t.set(status,{lastReasonModel:output.receipt.model},{merge:true})
     const patch={completed:index+1,reply:output.bytes?'':output.reply}
     if(study){
-      patch['research.'+id]={idea:output.idea||'',sources:refs.map(({title,creator,url})=>({title,creator,url}))}
+      patch['research.'+id]={idea:output.idea||study.transfer,sources,term:study.term}
     }
     t.update(ref,patch)
     return true
    })
    if(!saved)return
+   if(output.bytes&&study)finished.push({id,bytes:output.bytes})
    console.log(JSON.stringify({id,model:output.receipt.model,sha256:output.receipt.sha256,references:refs.length}))
   }
-  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'done',finished:Date.now()})})
+  const final={status:'done',phase:''}
+  if(review&&finished.length){
+   try{
+    const verdict=await assess(ctx,finished.map(r=>r.bytes),reason)
+    final.reviewReceipt=verdict.receipt
+    finished.forEach(({id},i)=>{final['research.'+id+'.review']=verdict.reviews[i]})
+   }catch(e){
+    if(e.message==='Stopped')return
+    final.reviewUnavailable=true
+    console.error('Review unavailable',e.name)
+   }
+  }
+  final.finished=Date.now()
+  await db.runTransaction(async t=>{if(await own(t))t.update(ref,final)})
  }catch(e){
-  console.error('Job failed',ref.id,e.code||e.name, e.message?.match(/^(Native turn failed|Expected exactly one native image|Provider disabled|Missing original|Original not found)$/)?.[0]||'')
-  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'failed',error:e.message==='Response language'?'An English reply was unavailable. Please try again.':'The studio could not complete this request. Please try again.'})})
+  const messages={
+    'Response language':'An English reply was unavailable. Please try again.',
+    'Provider limit':'The AI provider has reached its usage limit. Try again when access returns.',
+    'Provider unavailable':'The AI provider is temporarily unavailable. Please try later.',
+    'Incomplete study':'The visual research did not yield distinct plans. Please try again.',
+    'Research unavailable':'Visual references are unavailable at the moment.'
+  }
+  console.error('Job failed',ref.id,e.code||e.name,Object.hasOwn(messages,e.message)?e.message:'', e.message?.match(/^(Native turn failed|Expected exactly one native image|Provider disabled|Missing original|Original not found)$/)?.[0]||'')
+  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'failed',error:messages[e.message]||'The studio could not complete this request. Please try again.'})})
  }
 }
 preflight()

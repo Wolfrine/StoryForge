@@ -252,14 +252,20 @@ function versionStrip(w) {
 function research(j,id) {
   const entry = j?.research?.[id]
   if (!entry) return ''
-  const sources = entry.sources.filter(r => /^https:\/\/www\.clevelandart\.org\/art\/[\w.-]+$/.test(r.url))
-  if (!entry.idea && !sources.length) return ''
+  const sources = entry.sources.filter(r => /^https:\/\/(?:www\.clevelandart\.org\/art\/[\w.-]+|www\.inaturalist\.org\/photos\/\d+|commons\.wikimedia\.org\/\?curid=\d+)$/.test(r.url))
+  const term = /^[a-z]{3,20}( [a-z]{3,20})?$/.test(entry.term || '') ? entry.term : ''
+  if (!entry.idea && !sources.length && !entry.review) return ''
   return `<details class="research" data-key="study-${esc(id)}">
     <summary>${icon('Leaf')}${j.kind === 'reason' ? 'Visual references' : 'Behind this design'}${icon('ChevronDown')}</summary>
     ${entry.idea ? `<p>${esc(entry.idea)}</p>` : ''}
-    ${sources.length ? `<small>Cleveland Museum of Art · CC0</small>
-      ${sources.map(r => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
-        <span>${esc(r.title)}${r.creator ? `<small>${esc(r.creator)}</small>` : ''}</span>${icon('ArrowUpRight')}</a>`).join('')}` : ''}
+    ${entry.review ? `<strong>Studio review</strong><p>${esc(entry.review)}</p>` :
+      j.reviewUnavailable ? '<small>The visual review was unavailable.</small>' : ''}
+    ${sources.length ? '<strong>Inspiration</strong>' : ''}
+    ${sources.map(r => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
+      ${thumb(r.preview) ? `<img src="${thumb(r.preview)}" alt="">` : ''}
+      <span>${esc(r.title)}<small>${r.creator ? esc(r.creator) + ' · ' : ''}${esc(r.site || 'Cleveland Museum of Art')} · CC0${r.offline ? ' · Saved study' : ''}</small></span>${icon('ArrowUpRight')}</a>`).join('')}
+    ${term ? `<a href="https://www.pinterest.com/search/pins/?q=${encodeURIComponent(term + ' floral art')}" target="_blank" rel="noopener noreferrer">
+      <span>Explore related floral art on Pinterest</span>${icon('ArrowUpRight')}</a>` : ''}
   </details>`
 }
 function detail() {
@@ -325,6 +331,8 @@ function settings() {
     </section><section class="chapter"><h2>AI providers</h2>
       ${[['Reasoning','reason'],['Image creation','generate'],['Image editing','edit']].map(([label,key]) =>
         `<div class="between rule"><span>${label}</span><strong>${esc(p[key] || 'Unconfigured')}</strong></div>`).join('')}
+      ${p.limits ? `<p>Daily studio limits · Images ${esc(p.limits.images ?? 'unset')} · Text ${esc(p.limits.notes ?? 'unset')}</p>
+        <small>Provider limits still apply. Visual review is ${p.review ? 'on' : 'off'}.</small>` : ''}
       <p>Last worker activity · ${p.lastSeen ? esc(new Date(p.lastSeen).toLocaleString()) : 'Unknown'}</p>
       ${p.lastReasonModel ? '<small>Last reasoning model · ' + esc(p.lastReasonModel) + '</small>' : ''}
       <small>${p.lastSeen && p.online === false ? 'The worker reported a stop at that time.' : 'Current availability is unknown.'} Requests wait in the queue until a worker connects.</small>
@@ -352,7 +360,7 @@ function entry(j,single=false) {
     ${!single && results.length ? grid(results) : ''}
     ${j.reply && j.status === 'done' ? `<p class="prose">${esc(answer(j)).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}</p>` : ''}
     ${single ? research(j,results[0].id) : j.kind === 'reason' ? research(j,j.id+'-0') : ''}
-    ${inFlight(j) ? `<div class="job" role="status"><strong>${j.status === 'running' ? (j.count > 1 ? `Creating ${Math.min(j.count,(j.completed || 0) + 1)} of ${j.count}…` : 'Working on your request…') : 'Saved and waiting to start'}</strong>
+    ${inFlight(j) ? `<div class="job" role="status"><strong>${j.status === 'running' ? j.phase ? esc(j.phase)+'…' : (j.count > 1 ? `Creating ${Math.min(j.count,(j.completed || 0) + 1)} of ${j.count}…` : 'Working on your request…') : 'Saved and waiting to start'}</strong>
       <p>You can leave this page. Come back to Studio to see the result.</p>
       ${button('cancel','Cancel request','X','text',j.id)}</div>` : ''}
     ${j.status === 'failed' ? `<div class="job"><p class="error">${esc(j.error || 'This request could not finish.')}</p>

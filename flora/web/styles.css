@@ -374,5 +374,8 @@ form.composer {margin:0;gap:14px;min-width:0}
 .research {overflow-wrap:anywhere}
 .research p {line-height:1.6;margin:0 0 16px}
 .research a {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:10px 0;color:var(--olive);text-underline-offset:3px}
+.research a img {width:66px;height:66px;flex:none;object-fit:contain;background:var(--tint);border-radius:8px}
+.research a span {flex:1;min-width:0}
+.research strong {display:block;margin:18px 0 6px}
 .research a small {display:block;margin-top:4px}
 .research a svg {flex:none}

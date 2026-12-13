@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {homedir,tmpdir} from 'node:os'
 import {createHash} from 'node:crypto'
-import {direction} from './interpret.mjs'
+import {direction} from './creative.mjs'
 import {load} from './runtime.mjs'
 
 const sharp=load('sharp')
@@ -25,10 +25,11 @@ export function preflight(){
 // Keep non-Latin text out of replies and generated titles without altering artist input.
 const englishScript=text=>!/[\p{Letter}]/u.test(text.replace(/\p{Script=Latin}/gu,''))
 function brief(ctx){
+ if(ctx.instruction)return ctx.instruction
  const {job,competition,preferences,history,inspiration,study}=ctx
  const picture=['edit','generate'].includes(job.kind)
  const instruction={
-   edit:study?'Use built-in image generation once to recompose the FIRST image. Keep its materials and mood but rebuild silhouette, focal distribution and depth.':'Use built-in image generation once to EDIT the attached original image directly. Preserve all details except requested changes. Do not add lettering. Return only a short English title.',
+   edit:study?'Use built-in image generation once. Treat the FIRST image as the edit source. Preserve what the artist asks to retain. Execute the new interpretation.':'Use built-in image generation once to EDIT the attached original image directly. Preserve all details except requested changes. Do not add lettering. Return only a short English title.',
    generate:'Use built-in image generation once. Create ONE full-silhouette, photoreal gallery photograph, never a grid. Respect the background, scale and viewing angles. No graphic annotations or text.',
    critique:'Critique this photo as an experienced international floral judge. Distinguish visible details from guesses. Give three prioritized practical adjustments and a side-view check. Test whether manipulation alters the silhouette or simply decorates it. Look for cloned folds, overworked midribs, unsupported tips, inadequate water depth or competing colour peaks. For each real concern propose a specific hand trial with the actual material.',
    build:'Give a realistic build sequence, material quantities and substitutes, armature, anchoring, hydration, balance, transport and finish checks. State uncertainties.',
@@ -42,7 +43,6 @@ function brief(ctx){
   'Aim for contemporary botanical sculpture, unusual foliage manipulation and sound mechanics. Explore asymmetry and expressive negative space. Avoid routine bouquets and spiral arrangements. Creative preferences are optional. Class sheet constraints take priority. Never certify rulebook, biosecurity, species or safety compliance.',
   ctx.source&&!inspiration&&study?'The FIRST image is the artist-selected source. Preserve the requested qualities.':'',
   direction(ctx),
-  !study&&job.kind==='edit'&&job.count>1?'For the requested change only, explore this aspect if flexible: '+['scale','material texture','depth','spacing','distribution of colour'][ctx.index]+'. Preserve everything else.':'',
   picture ? (study?'After generation return three plain English lines only. First a short original title. Next one sentence explaining how a specific visual relationship became a botanical decision. Last one practical construction or side-view check. No headings or numbering.':'') : 'Use no tools. Keep it concise. Go deeper only for complex competition work.',
   JSON.stringify({competition,approvedPreferences:preferences,previousTurns:history,artist:job.prompt}),
   'Write your final answer in English only.'
@@ -55,7 +55,7 @@ async function native(ctx,model){
  try{
   const args=['exec','--ignore-user-config','--skip-git-repo-check','--ephemeral','--json','-s','read-only','-m',model,
     '-c','web_search="disabled"','-c','forced_login_method="chatgpt"','-c','model_provider="openai"',
-    '-c','model_reasoning_effort="'+(ctx.study||ctx.competition&&['critique','build'].includes(ctx.job.kind)?'medium':'low')+'"']
+    '-c','model_reasoning_effort="'+(ctx.instruction||ctx.study||ctx.competition&&['critique','build'].includes(ctx.job.kind)?'medium':'low')+'"']
   for(const f of ['shell_tool','view_image','apps','plugins','memories','multi_agent',...picture?[]:['image_generation']])args.push('--disable',f)
   if(ctx.source){
    const file=join(dir,'source.png')
@@ -68,7 +68,7 @@ async function native(ctx,model){
    args.push('-i',file)
   }
   const child=spawn(picture?cli:reasonCli,[...args,'-'],{windowsHide:true,cwd:dir,stdio:['pipe','pipe','ignore'],timeout:300000})
-  let thread,reply='',failed=false,unsupported=false
+  let thread,reply='',failed=false,unsupported=false,limited=false,unavailable=false
   const closed=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)})
   child.stdin.on('error',()=>{})
   child.stdin.end(brief(ctx))
@@ -77,6 +77,9 @@ async function native(ctx,model){
     try{ e=JSON.parse(line) }catch{continue}
     if(e.type==='thread.started')thread=e.thread_id
     if(e.type==='turn.failed')failed=true
+    const failure=e.message||e.error?.message||e.item?.error?.message||''
+    if(/usage limit|rate.limit|quota|too many requests|limit reached|out of credits/i.test(failure))limited=true
+    if(/temporarily unavailable|overloaded|capacity|try again later/i.test(failure))unavailable=true
     if(/model is not supported when using Codex with a ChatGPT account/i.test(e.message||e.error?.message||''))unsupported=true
     if(e.item?.type==='agent_message')reply=e.item.text
   }
@@ -86,16 +89,23 @@ async function native(ctx,model){
    result.receipt.fallbackFrom=model
    return result
   }
-  if(exit!==0 || failed || !/^[a-f0-9-]{36}$/.test(thread))throw Error('Native turn failed')
+  const stopped=()=>Error(limited?'Provider limit':unavailable?'Provider unavailable':'Native turn failed')
+  if(exit!==0 || failed || !/^[a-f0-9-]{36}$/.test(thread))throw stopped()
   const receipt={provider:'Codex ChatGPT',model,thread,time:Date.now()}
   if(!picture){
-   if(!reply)throw Error('No response')
+   if(!reply)throw stopped()
    if(!englishScript(reply))throw Error('Response language')
-   return {reply:reply.slice(0,9000),receipt}
+   return {reply:reply.slice(0,ctx.instruction?22000:9000),receipt}
   }
   // Bind bytes to this ephemeral turn. Never follow a file path from model text.
   const folder=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'generated_images',thread)
-  const files=(await readdir(folder,{withFileTypes:true})).filter(f=>f.isFile()&&/^[a-z0-9_-]+\.png$/i.test(f.name))
+  const files=(await readdir(folder,{withFileTypes:true}).catch(e=>{
+    if(e.code==='ENOENT'){
+      if(/usage limit|rate.limit|quota|too many requests|limit reached|out of credits/i.test(reply))limited=true
+      throw stopped()
+    }
+    throw e
+  })).filter(f=>f.isFile()&&/^[a-z0-9_-]+\.png$/i.test(f.name))
   if(files.length!==1)throw Error('Expected exactly one native image')
   const png=await readFile(join(folder,files[0].name))
   const source=sharp(png,{limitInputPixels:24000000})
@@ -120,8 +130,8 @@ export async function run(ctx){
  if(!Object.hasOwn(adapters,provider))throw Error('Provider disabled')
  const output=await adapters[provider](ctx,model)
  if(ctx.study){
-   output.receipt.form=ctx.study.form
-   output.receipt.references=ctx.refs.map(({id,hash,license,url,creator,title})=>({id,hash,license,url,creator,title}))
+   output.receipt.concept=ctx.study.concept
+   output.receipt.references=ctx.refs.map(({id,hash,license,url,creator,title,site,offline})=>({id,hash,license,url,creator,title,site,offline:!!offline}))
  }
  return output
 }
