@@ -10,6 +10,8 @@ All work, briefs, approved preferences, jobs, images and receipts live under `fl
 
 ## Artist workflow
 
+Portfolio attribution comes from the member-only `flora/v1/preferences/artist-profile` record. The operator sets `name` and `club` privately. Omit `created` so the worker’s ordered creative preference query excludes this record. The client separates it from editable feedback. Keep identifying values out of the public shell.
+
 Type or dictate in English or Hindi. Choose Create design for a visual concept or Ask for advice for a written answer. Photo offers camera capture and file selection. A photograph can be reviewed without adding a question. Options holds image count, class selection and optional portfolio inspiration. A class has its own idea field with its brief attached. The studio uses English interface copy, replies and generated titles. Artist input and private source notes remain intact. The two earlier Hindi conversations have separate English display fields on their private job records.
 
 Continue working opens the latest turn. One completed design becomes the target for the next edit. For several designs, open the one to change. A new version keeps its parent, and the original can still be opened, exported or refined independently. The account menu contains creative preferences and sign-out. Only administrators see access controls and provider details.

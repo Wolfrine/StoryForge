@@ -36,7 +36,15 @@ function session(user){
    stops.push(onSnapshot(collection(db,'flora','v1',name),result=>{
     if(current!==epoch)return
     if(name==='admin')state.providers=result.docs.find(d=>d.id==='providers')?.data()||{}
-    else state[name]=result.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.created-a.created)
+    else {
+     let docs=result.docs
+     if(name==='preferences'){
+      // Portfolio attribution is private metadata, never creative feedback.
+      state.artist=docs.find(d=>d.id==='artist-profile')?.data()
+      docs=docs.filter(d=>d.id!=='artist-profile')
+     }
+     state[name]=docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.created-a.created)
+    }
     pending.delete(name)
     if(!pending.size){
      state.user={email,admin,uid:user.uid}

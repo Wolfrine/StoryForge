@@ -158,8 +158,12 @@ function gallery() {
   </main>`
 }
 function portfolio() {
+  const artist = data.artist
+  const attribution = artist?.name && artist?.club
+    ? `<strong>${esc(artist.name)}</strong> · Member of the ${esc(artist.club)}`
+    : 'Choose a piece to inspire a new design. Your photographs stay private.'
   return `<main>${heading('Portfolio','',button('upload','Add work','Plus','primary'),false)}
-    <p class="sub">Choose a piece to inspire a new design. Your photographs stay private.</p>
+    <p class="sub">${attribution}</p>
     ${personal().length ? grid(personal()) : empty('Begin your collection','Save a finished piece and note how it was made.',button('upload','Choose a photograph','ImagePlus'),'BookOpen')}</main>`
 }
 
