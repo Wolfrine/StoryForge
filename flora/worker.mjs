@@ -1,7 +1,10 @@
 import {randomUUID} from 'node:crypto'
+import {collection,creative,plan} from './interpret.mjs'
 import {studio} from './runtime.mjs'
 import {settings,preflight,run} from './providers.mjs'
 
+const library=await collection().catch(e=>{console.error('Reference catalogue unavailable',e.code||e.name);return []})
+console.log('Verified museum references',library.length)
 const root=studio(),db=root.firestore
 const col=n=>root.collection(n)
 const safe=(name,id)=>{
@@ -22,13 +25,28 @@ async function processJob(ref){
   const image=['generate','edit'].includes(j.kind)
   const count=image?Math.max(1,Math.min(5,Math.floor(j.count)||1)):1
   const usage=col('usage').doc(new Date().toISOString().slice(0,10))
-  const key=image?'images':'notes', used=(await t.get(usage)).get(key)||0
+  const ledger=await t.get(usage)
+  const key=image?'images':'notes', used=ledger.get(key)||0
   if(used+count>(image?10:25)){
     t.update(ref,{status:'failed',error:'Daily studio limit reached. Try tomorrow.'});return
   }
-  t.set(usage,{[key]:used+count},{merge:true})
-  t.update(ref,{status:'running',lease,leaseUntil:Date.now()+360000,attempts:(j.attempts||0)+1,error:''})
-  return {...j,count}
+  const competition=j.competitionId?(await t.get(safe('competitions',j.competitionId))).data():null
+  if(j.competitionId&&!competition){
+    t.update(ref,{status:'failed',error:'The class brief is unavailable. Please select a class again.'});return
+  }
+  // Allocate with the existing quota transaction. A retry keeps its visual plan.
+  const recent=ledger.get('recent')||[]
+  const studies=j.studies||[]
+  if(creative(j)&&!studies.length){
+    for(let i=0;i<count;i++){
+      const study=plan(j,competition,library,recent,ref.id+'-'+i)
+      studies.push(study)
+      recent.push({form:study.form,method:study.method,ids:study.ids})
+    }
+  }
+  t.set(usage,{[key]:used+count,recent:recent.slice(-7)},{merge:true})
+  t.update(ref,{studies,status:'running',lease,leaseUntil:Date.now()+360000,attempts:(j.attempts||0)+1,error:''})
+  return {...j,count,studies,competition}
  })
  if(!job)return
  const own=async t=>{
@@ -42,7 +60,7 @@ async function processJob(ref){
   if(asset&&!source)throw Error('Original not found')
   // Resolve only the chosen photograph. Never include the portfolio library or captions.
   const inspiration=job.kind==='generate' && !!asset && (await col('works').where('asset','==',asset).where('portfolio','==',true).limit(1).get()).size>0
-  const competition=job.competitionId?(await safe('competitions',job.competitionId).get()).data():null
+  const competition=job.competition
   const preferences=(await rows(col('preferences').orderBy('created','desc').limit(12))).map(p=>String(p.text).slice(0,500))
   const history=(await rows(col('jobs').where('threadId','==',job.threadId).limit(80)))
     .filter(p=>p.status==='done'&&p.created<job.created).sort((a,b)=>a.created-b.created).slice(-6)
@@ -58,7 +76,9 @@ async function processJob(ref){
    })
    if(next==='stop')return
    if(next==='skip')continue
-   const output=await run({job,source,inspiration,competition,preferences,history,index})
+   const study=job.studies[index]
+   const refs=(study?.ids||[]).map(id=>library.find(r=>r.id===id)).filter(Boolean)
+   const output=await run({job,source,inspiration,competition,preferences,history,index,study,refs})
    const saved=await db.runTransaction(async t=>{
     if(!await own(t))return false
     if(output.bytes){
@@ -68,11 +88,15 @@ async function processJob(ref){
     }
     t.create(result,{...output.receipt,jobId:ref.id,inspiration})
     if(!output.bytes)t.set(status,{lastReasonModel:output.receipt.model},{merge:true})
-    t.update(ref,{completed:index+1,reply:output.bytes?'':output.reply})
+    const patch={completed:index+1,reply:output.bytes?'':output.reply}
+    if(study){
+      patch['research.'+id]={idea:output.idea||'',sources:refs.map(({title,creator,url})=>({title,creator,url}))}
+    }
+    t.update(ref,patch)
     return true
    })
    if(!saved)return
-   console.log(JSON.stringify({id,...output.receipt}))
+   console.log(JSON.stringify({id,model:output.receipt.model,sha256:output.receipt.sha256,references:refs.length}))
   }
   await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'done',finished:Date.now()})})
  }catch(e){

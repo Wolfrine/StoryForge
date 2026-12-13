@@ -249,6 +249,19 @@ function versionStrip(w) {
     `<button data-do="work" data-id="${esc(v.id)}" aria-current="${v.id===w.id}" aria-label="${esc(workName(v))}">
       <img src="${thumb(v.thumb)}" alt=""><span>${v.id === w.id ? 'Selected' : v.parentId === w.id ? 'Variation' : 'Earlier'}</span></button>`).join('')}</div>` : ''
 }
+function research(j,id) {
+  const entry = j?.research?.[id]
+  if (!entry) return ''
+  const sources = entry.sources.filter(r => /^https:\/\/www\.clevelandart\.org\/art\/[\w.-]+$/.test(r.url))
+  if (!entry.idea && !sources.length) return ''
+  return `<details class="research" data-key="study-${esc(id)}">
+    <summary>${icon('Leaf')}${j.kind === 'reason' ? 'Visual references' : 'Behind this design'}${icon('ChevronDown')}</summary>
+    ${entry.idea ? `<p>${esc(entry.idea)}</p>` : ''}
+    ${sources.length ? `<small>Cleveland Museum of Art · CC0</small>
+      ${sources.map(r => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
+        <span>${esc(r.title)}${r.creator ? `<small>${esc(r.creator)}</small>` : ''}</span>${icon('ArrowUpRight')}</a>`).join('')}` : ''}
+  </details>`
+}
 function detail() {
   const w = work(route.id)
   if (!w) return unavailable()
@@ -276,6 +289,7 @@ function detail() {
         ${ctx.active ? linkRow('thread','View progress','Your request is saved',ctx.threadId,'BookOpen') :
           w.portfolio ? `<details><summary>${icon('Pencil')} Review or refine this photo ${icon('ChevronDown')}</summary>${composer()}</details>` : composer()}
         ${source && !ctx.active ? linkRow('thread','Conversation','See earlier requests and advice',source.threadId || source.id,'BookOpen') : ''}
+        ${!w.portfolio ? research(source,w.id) : ''}
         ${w.notes ? `<section class="copy"><h2>${w.portfolio ? 'Source, caption and notes' : 'Studio notes'}</h2><p dir="auto">${esc(w.notes)}</p></section>` : ''}
         <details><summary>${icon('Pencil')} Edit details and class link ${icon('ChevronDown')}</summary>${workForm(w)}</details>
         ${preferenceForm()}
@@ -337,6 +351,7 @@ function entry(j,single=false) {
       ${linked ? `<small>${esc(linked.title)}</small>` : ''}</details>
     ${!single && results.length ? grid(results) : ''}
     ${j.reply && j.status === 'done' ? `<p class="prose">${esc(answer(j)).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}</p>` : ''}
+    ${single ? research(j,results[0].id) : j.kind === 'reason' ? research(j,j.id+'-0') : ''}
     ${inFlight(j) ? `<div class="job" role="status"><strong>${j.status === 'running' ? (j.count > 1 ? `Creating ${Math.min(j.count,(j.completed || 0) + 1)} of ${j.count}…` : 'Working on your request…') : 'Saved and waiting to start'}</strong>
       <p>You can leave this page. Come back to Studio to see the result.</p>
       ${button('cancel','Cancel request','X','text',j.id)}</div>` : ''}

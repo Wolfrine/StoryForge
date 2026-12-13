@@ -16,6 +16,14 @@ Type or dictate in English or Hindi. Choose Create design for a visual concept o
 
 Continue working opens the latest turn. One completed design becomes the target for the next edit. For several designs, open the one to change. A new version keeps its parent, and the original can still be opened, exported or refined independently. The account menu contains creative preferences and sign-out. Only administrators see access controls and provider details.
 
+## Visual research
+
+New designs, New variation and photo-free creative advice use a local selection of open-access artworks. One botanical study guides the living line, a landscape suggests depth, and a craft or light study suggests a joint or focal contrast. Open Behind this design on the result or artwork for the idea and sources. Advice has a Visual references disclosure. Opening a credit visits the museum without sending the page referrer. Ordinary edits, critiques, construction plans and advice on a photo receive no museum images. The artist's photograph, if chosen, is always first. No private photo enters the reference library.
+
+The worker reserves a spatial direction, a material treatment and source IDs in the existing daily usage transaction. It excludes the last seven spatial directions and their sources and the last five treatment indices across creative requests within that UTC day. Retries reuse the job's plan. The plan guides the model and cannot guarantee visual uniqueness or physical feasibility. Check actual dimensions, balance, hydration, side views, class rules and permitted plant material before building.
+
+The operator can populate a fresh H: runtime with `node flora/discover.mjs` using FLORA_RUNTIME. Use the optional `--extend` flag to keep existing entries and fetch missing topics only. This manual import uses fixed public search terms against the [Cleveland Museum of Art Open Access API](https://openaccess-api.clevelandart.org/). It accepts only CC0 web images and writes content-addressed WebP studies and source metadata under discovery. Never put that directory in Git or Hosting. Review the images before changing the ID selection in interpret.mjs. Keep the previous catalogue for rollback when refreshing. A worker restart loads only reviewed records with matching hashes. Check the verified count in the startup log (120 at first release). A missing catalogue degrades to composition guidance alone. Each output receipt lists only the references actually supplied. No network search, extra model call or scheduled refresh runs with a request.
+
 ## Operator
 
 Install the dependencies from this directory's package and lock files in an isolated runtime. On Windows set FLORA_RUNTIME to that absolute H-drive directory. Use Node 20 or newer, native Codex signed into ChatGPT and existing operator ADC with Firestore permissions. No API keys or commercial fallback. Run from the repository root.
