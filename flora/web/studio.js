@@ -1,6 +1,6 @@
 import {initializeApp} from 'firebase/app'
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signOut} from 'firebase/auth'
-import {getFirestore,doc,collection,getDocFromServer,onSnapshot,Bytes,setDoc,updateDoc,deleteDoc,disableNetwork,enableNetwork} from 'firebase/firestore'
+import {getFirestore,doc,collection,getDocFromServer,onSnapshot,Bytes,setDoc,updateDoc,deleteDoc,disableNetwork,enableNetwork,runTransaction} from 'firebase/firestore'
 
 const local=location.hostname==='127.0.0.1'
 const lists=['works','jobs','competitions','preferences']
@@ -39,7 +39,7 @@ function session(user){
     else state[name]=result.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.created-a.created)
     pending.delete(name)
     if(!pending.size){
-     state.user={email,admin}
+     state.user={email,admin,uid:user.uid}
      emit()
     }
    },fail))
@@ -85,7 +85,16 @@ export function invite(address){
 }
 export function revoke(email){return deleteDoc(ref('members',email))}
 export async function save(name,{id,...fields}){
- if(!id){id=uid();fields.created=Date.now()}
+ const addingPhoto=!id && name==='works' && fields.portfolio
+ if(!id){id=addingPhoto?'piece-'+fields.asset:uid();fields.created=Date.now()}
+ if(addingPhoto&&!local){
+  const target=ref(name,id)
+  await runTransaction(db,async t=>{
+   if((await t.get(target)).exists())throw Error('This photograph is already in the portfolio.')
+   t.set(target,fields)
+  })
+  return id
+ }
  if(local){
   const prev=state[name].find(x=>x.id===id)
   state[name]=[{...prev,...fields,id},...state[name].filter(x=>x.id!==id)]
@@ -106,7 +115,7 @@ export async function submit(job){
 }
 export const retry=id=>updateDoc(ref('jobs',id),{status:'queued',error:''})
 export const cancel=id=>updateDoc(ref('jobs',id),{status:'cancelled',error:''})
-export async function upload(file){
+export async function upload(file,portfolio=false){
  if(!/^image\/(png|webp|jpeg)$/i.test(file.type)||file.size>20*1024*1024)throw Error('Choose a JPEG, PNG or WebP under 20 MB.')
  const current=epoch
  const photo=await createImageBitmap(file)
@@ -130,7 +139,15 @@ export async function upload(file){
  }
  photo.close()
  if(url.length>=1220000||current!==epoch)throw Error('Please try a smaller photo.')
- const asset=uid()
+ let asset=uid()
+ if(portfolio){
+  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))
+  asset=Array.from(bytes.slice(0,16),n=>n.toString(16).padStart(2,'0')).join('')
+  if(state.works.some(w=>w.portfolio&&(w.asset===asset||w.thumb===thumb)))
+   throw Error('This photograph is already in the portfolio.')
+  if(!local&&(await getDocFromServer(ref('assets',asset))).exists())return {asset,thumb}
+ }
+ if(current!==epoch)throw Error('Please sign in again.')
  if(local)assets.set(asset,url)
  else await setDoc(ref('assets',asset),{bytes:Bytes.fromBase64String(url.split(',')[1]),created:Date.now()})
  return {asset,thumb}

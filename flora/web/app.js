@@ -217,7 +217,7 @@ function workForm(w) {
     ${w ? '' : picker() + '<small>JPEG, PNG or WebP up to 20 MB</small>'}
     ${field('title','Title',w?.title, true)}
     ${briefSelect(w?.competitionId)}
-    ${area('notes','Studio notes',w?.notes,'Materials, mechanics and what you learned…')}
+    ${area('notes',!w || w.portfolio ? 'Source, caption and notes' : 'Studio notes',w?.notes,'Materials, mechanics and what you learned…',5000)}
     ${save(w ? 'Save details' : 'Save to portfolio')}</form>`
 }
 function upload() {
@@ -262,14 +262,15 @@ function detail() {
       <section>
         ${heading(workName(w),w.portfolio ? 'Portfolio' : 'Concept design','',false)}
         ${linked ? linkRow('competition',linked.title,sizes(linked),linked.id,'Trophy') : ''}
-        ${w.notes ? `<p class="prose">${esc(w.notes)}</p>` : ''}
         <div class="actions">
           ${button('edit','Edit image','Pencil','primary',w.id)}
           ${button('vary','Variation','Images','line',w.id)}
         </div>
+        ${w.portfolio ? linkRow('inspire','Use as inspiration','Start a new design from this photograph',w.id,'Leaf') : ''}
         ${linkRow('build','How to build it','Materials, technique and support',w.id,'Ruler')}
         ${linkRow('review','Ask for a critique','Balance, space and feasibility',w.id,'MessageCircle')}
         ${source ? linkRow('thread','Open study',short(source.prompt),source.threadId || source.id,'BookOpen') : ''}
+        ${w.notes ? `<section class="copy"><h2>${w.portfolio ? 'Source, caption and notes' : 'Studio notes'}</h2><p dir="auto">${esc(w.notes)}</p></section>` : ''}
         <details><summary>${icon('Pencil')} Edit details and class link ${icon('ChevronDown')}</summary>${workForm(w)}</details>
         ${preferenceForm()}
       </section>
@@ -304,7 +305,9 @@ function settings() {
     </section><section class="chapter"><h2>AI providers</h2>
       ${[['Reasoning','reason'],['Image creation','generate'],['Image editing','edit']].map(([label,key]) =>
         `<div class="between rule"><span>${label}</span><strong>${esc(p[key] || 'Unconfigured')}</strong></div>`).join('')}
-      <p>Last worker report · ${p.lastSeen ? (p.online ? 'Online' : 'Offline') + ' · ' + esc(new Date(p.lastSeen).toLocaleString()) : 'Unknown'}</p>
+      <p>Last worker activity · ${p.lastSeen ? esc(new Date(p.lastSeen).toLocaleString()) : 'Unknown'}</p>
+      ${p.lastReasonModel ? '<small>Last reasoning model · ' + esc(p.lastReasonModel) + '</small>' : ''}
+      <small>${p.lastSeen && p.online === false ? 'The worker reported a stop at that time.' : 'Current availability is unknown.'} Requests wait in the queue until a worker connects.</small>
     </section>` : ''}
   </main>`
 }
@@ -335,7 +338,7 @@ function entry(j) {
     ${results.length ? grid(results) + '<small>Open a design to refine it, plan its construction or save the image.</small>' : ''}
     ${j.reply ? `<p class="prose">${esc(j.reply).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}</p>` : ''}
     ${inFlight(j) ? `<div class="job" role="status"><strong>${j.status === 'running' ? (j.count > 1 ? `Creating ${Math.min(j.count,(j.completed || 0) + 1)} of ${j.count}…` : 'Working on your study…') : 'Queued for the studio computer'}</strong>
-      <p>You can leave and return here. Work will continue when the computer is online.</p>
+      <p>You can leave and return here. Work continues when the studio computer is running the worker.</p>
       ${button('cancel','Cancel request','X','text',j.id)}</div>` : ''}
     ${j.status === 'failed' ? `<div class="job"><p class="error">${esc(j.error || 'This request could not finish.')}</p>
       ${j.attempts >= 3 ? '<small>Retry limit reached. Start a new request below.</small>' : button('retry','Try again','ArrowRight','line',j.id)}</div>` : ''}
@@ -344,6 +347,30 @@ function entry(j) {
 }
 const mini = w => `<button type="button" class="mini" data-do="work" data-id="${esc(w.id)}">
   <img src="${thumb(w.thumb)}" alt="">${esc(workName(w))}${icon('ChevronRight')}</button>`
+
+// A chosen portfolio photograph belongs only to this concept request.
+function inspirationPicker(selected) {
+  if (selected) return `<div class="inspiration attached">
+    <img src="${thumb(selected.thumb)}" alt="">
+    <div><strong>${esc(workName(selected))}</strong>
+      <small>For inspiration only. We’ll ask for a fresh composition without copying this piece.</small></div>
+    ${circle('detach','Remove inspiration','X')}</div>`
+  if (route.inspirationId) return `<div class="inspiration attached"><span>This photograph is unavailable.</span>
+    ${button('detach','Remove','X','text')}</div>`
+  const works = personal()
+  if (!works.length) return ''
+  return `<details class="inspiration">
+    <summary>${icon('BookOpen')} Choose portfolio inspiration ${icon('ChevronDown')}</summary>
+    <p>Choose one photograph to inspire a new composition. Its caption stays in your portfolio.</p>
+    <div class="swatches">${works.map(w => `<button type="button" data-do="choose" data-id="${esc(w.id)}">
+      <img loading="lazy" src="${thumb(w.thumb)}" alt=""><span>${esc(workName(w))}</span></button>`).join('')}</div>
+  </details>`
+}
+function priorReference(last) {
+  if (!last?.asset || draft().detached || draft().file || route.workId) return ''
+  // Portfolio use always requires an explicit selection, even on follow-up turns.
+  return personal().some(w => w.asset === last.asset) ? '' : last.asset
+}
 function compose() {
   const list = route.id ? thread(route.id) : []
   const last = list[0]
@@ -354,7 +381,9 @@ function compose() {
   const active = list.some(inFlight)
   const linked = val('competitionId',route.competitionId || w?.competitionId || '')
   const title = last ? 'Design study' : labels[kind]
-  const reference = !draft().detached && !draft().file && last?.asset && !w
+  const selected = kind === 'generate' && route.inspirationId
+  const inspiration = selected && personal().find(w => w.id === selected)
+  const reference = !selected && priorReference(last)
   const prompt = val('prompt',defaults[kind] || '')
   const c = comp(linked)
   const count = val('count',1)
@@ -372,7 +401,7 @@ function compose() {
           <textarea name="prompt" rows="4" maxlength="3500" dir="auto" placeholder="${esc(hints[kind])}">${esc(prompt)}</textarea>
         </label>
         <div class="between">
-          ${w ? '' : reference ? `<div class="attached">${button('reference','Same reference','Images','text',last.id)}${circle('detach','Remove reference','X')}</div>` : picker()}
+          ${w || selected ? '' : reference ? `<div class="attached">${button('reference','Same reference','Images','text',last.id)}${circle('detach','Remove reference','X')}</div>` : picker()}
           <div class="voice">
             <select aria-label="Voice input language" name="language">${option('en-IN','EN',lang)}${option('hi-IN','हिंदी',lang)}</select>
             ${circle('mic',mic ? 'Stop listening' : 'Dictate in English or Hindi',mic ? 'Square' : 'Mic','','speak')}
@@ -380,6 +409,7 @@ function compose() {
         </div>
       </div>
       <small>Type in Hindi or English · हिंदी में लिखें या बोलें</small>
+      ${kind === 'generate' && !draft().file && !reference ? inspirationPicker(inspiration) : ''}
       ${creates ? `<fieldset><legend>${kind === 'edit' ? 'Variations' : 'Concept images'}</legend>
         <div class="counts">${[1,2,3,4,5].map(n => `<button type="button" data-do="count" data-id="${n}" aria-pressed="${val('count',1) === n}">${n}</button>`).join('')}</div>
       </fieldset>` : ''}
@@ -400,9 +430,31 @@ function locationRoute() {
   if (!deepLinks.includes(page)) return
   return labels[page] ? {page:'compose',kind:page} : {page}
 }
+// Only restore navigation identifiers after the membership check.
 function remember() {
-  history.replaceState({floral:route},'',location.pathname+location.search)
-  try { sessionStorage.setItem('floral-view', JSON.stringify(route)) } catch {}
+  const account = data.user?.uid
+  history.replaceState({floral:route,account},'',location.pathname+location.search)
+  if (!account) return
+  try {
+    const value = JSON.stringify({account, route})
+    sessionStorage.setItem('floral-view', value)
+    if (route.page === 'work' || (route.page === 'compose' && route.id)) {
+      localStorage.setItem('floral-study', value)
+    } else if (route.page === 'home') localStorage.removeItem('floral-study')
+  } catch {}
+}
+function resume() {
+  if (!data.user.uid) return
+  try {
+    for (const value of [sessionStorage.getItem('floral-view'),localStorage.getItem('floral-study')]) {
+      const saved = JSON.parse(value)
+      const r = saved?.route
+      if (saved?.account !== data.user.uid || !r || !Object.hasOwn(views,r.page)) continue
+      if (r.page === 'work' && !work(r.id)) continue
+      if (r.page === 'compose' && r.id && !thread(r.id).length) continue
+      return {...r,previous:false}
+    }
+  } catch {}
 }
 function visit(page, extras = {}, replace = false) {
   if (mic) mic.abort()
@@ -424,13 +476,13 @@ function reset() {
   viewer.querySelector('img').removeAttribute('src')
   $('#notice').textContent = ''
   route = {page:'home'}
-  try { sessionStorage.removeItem('floral-view') } catch {}
+  try { sessionStorage.removeItem('floral-view'); localStorage.removeItem('floral-study') } catch {}
   history.replaceState({},'',location.pathname+location.search)
 }
 window.addEventListener('popstate', e => {
   if (!data.user) return
   if (mic) mic.abort()
-  route = e.state?.floral || {page:'home',key:uid(), ...locationRoute()}
+  route = (e.state?.account === data.user.uid && e.state?.floral) || {page:'home',key:uid(), ...locationRoute()}
   remember()
   render(true)
 })
@@ -493,8 +545,12 @@ async function sendImage(action) {
   const type = mime.slice(5).split(';')[0]
   const file = new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))], 'Flora-Atelier.' + type.split('/')[1], {type})
   if (action === 'share') {
-    if (navigator.canShare && !navigator.canShare({files:[file]})) return notify('Save the image to share it from your photos.')
-    await navigator.share({files:[file]})
+    try {
+      if (!navigator.canShare || navigator.canShare({files:[file]})) return await navigator.share({files:[file]})
+    } catch (error) {
+      if (error.name === 'AbortError') return
+    }
+    if (data.user && w.id === route.id && confirm('Sharing is unavailable. Save this image to your device so you can share it yourself?')) return sendImage('download')
   } else {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(file)
@@ -503,10 +559,21 @@ async function sendImage(action) {
     setTimeout(()=>URL.revokeObjectURL(a.href), 30000)
   }
 }
+function voiceError(reason) {
+  const message = {
+    'not-allowed':'Microphone access is blocked. Check the site permissions.',
+    'service-not-allowed':'Your browser has disabled speech recognition.',
+    'audio-capture':'The microphone is busy or unavailable.',
+    'no-speech':'No speech detected. Try speaking closer to the microphone.',
+    'language-not-supported':'This language is unavailable for voice input.',
+    network:'The speech service could not connect.'
+  }[reason] || 'Voice input is unavailable here.'
+  notify(message + ' Type or use your keyboard microphone.',true)
+}
 function voice() {
   if (mic) return mic.stop()
   const Voice = window.SpeechRecognition || window.webkitSpeechRecognition
-  if (!Voice) return notify('Voice input is unavailable here. Type or use your keyboard microphone.', true)
+  if (!Voice) return voiceError()
   if (!confirm('Your browser may send audio to its speech service. Start dictation?')) return
   const recognition = new Voice()
   recognition.lang = lang
@@ -517,7 +584,7 @@ function voice() {
     $('[name="prompt"]').value = draft().prompt
   }
   recognition.onerror = e => {
-    if (e.error !== 'aborted') notify('Could not hear your words. Type or use your keyboard microphone.',true)
+    if (e.error !== 'aborted' && key === route.key) voiceError(e.error)
   }
   recognition.onend = () => {
     if (mic === recognition) {
@@ -535,7 +602,7 @@ async function attachment(d) {
   if (d.uploaded) return d.uploaded
   if (!d.file) throw Error('Choose a photograph first.')
   notify('Saving image…')
-  d.uploaded = await api.upload(d.file)
+  d.uploaded = await api.upload(d.file,route.page === 'upload')
   return d.uploaded
 }
 async function submit(form) {
@@ -547,14 +614,16 @@ async function submit(form) {
     case 'request': {
       const kind = val('kind',route.kind)
       if (!fields.prompt) throw Error('Add a few words about your idea.')
-      const prior = route.id && !d.detached ? thread(route.id)[0]?.asset : ''
-      let asset = work(route.workId)?.asset || prior || ''
+      const inspiration = kind === 'generate' && route.inspirationId
+      if (inspiration && !work(inspiration)?.portfolio) throw Error('Choose an available portfolio photograph or remove it.')
+      const prior = route.id ? priorReference(thread(route.id)[0]) : ''
+      let asset = inspiration ? work(inspiration).asset : work(route.workId)?.asset || prior || ''
       if (d.file) asset = (await attachment(d)).asset
       if (['critique','edit'].includes(kind) && !asset) throw Error('Choose a photograph first.')
       if (key !== route.key) return
       const id = await api.submit({
         kind,prompt:fields.prompt,asset,competitionId:fields.competitionId || '',
-        workId:route.workId || '', threadId:route.id || '',
+        workId:kind === 'generate' ? '' : route.workId || '', threadId:route.id || '',
         count:['generate','edit'].includes(kind) ? val('count',1) : 1
       })
       clearDraft(key)
@@ -569,6 +638,7 @@ async function submit(form) {
       break
     }
     case 'work': {
+      fields.notes = form.elements.notes.value
       const patch = route.id ? {id:route.id} : {...await attachment(d),portfolio:true,favorite:false}
       if (key !== route.key) return
       const id = await api.save('works',{...patch,...fields})
@@ -611,6 +681,15 @@ async function act(action,id) {
     case 'history': case 'shortlist': return visit('gallery',{filter:action})
     case 'competition': case 'work': case 'rules': return visit(action,{id})
     case 'generate': case 'reason': case 'critique': return visit('compose',{kind:action,competitionId:id})
+    case 'inspire':
+      if (w?.portfolio) return visit('compose',{kind:'generate',inspirationId:id})
+      return
+    case 'choose':
+      if (!w?.portfolio || draft().file || route.workId) return
+      route.inspirationId = id
+      remember()
+      render()
+      return $('.inspiration .circle')?.focus({preventScroll:true})
     case 'thread': {
       const recent = thread(id)[0]
       return visit('compose',{id,kind:recent?.workId ? 'edit' : 'reason',workId:recent?.workId,competitionId:recent?.competitionId})
@@ -630,18 +709,24 @@ async function act(action,id) {
       const d = draft()
       if (Object.values(defaults).includes(d.prompt) || !d.prompt) delete d.prompt
       d.kind = id
+      if (id !== 'generate') delete route.inspirationId
+      route.kind = id
+      remember()
       return render()
     }
     case 'detach': {
       const d = draft()
       d.detached = true
+      delete route.inspirationId
+      remember()
       if (d.url) URL.revokeObjectURL(d.url)
       delete d.file
       delete d.url
       delete d.uploaded
       return render()
     }
-    case 'mic': return voice()
+    case 'mic':
+      try { return voice() } catch { return voiceError() }
     case 'cancel':
       if (confirm('Cancel this request?')) await api.cancel(id)
       return
@@ -721,9 +806,7 @@ function receive(next) {
   if (prior && next.user?.email !== prior) reset()
   data = next
   if (!prior && data.user) {
-    let saved
-    try { saved = JSON.parse(sessionStorage.getItem('floral-view')) } catch {}
-    route = {page:'home',key:uid(), ...(locationRoute() || saved)}
+    route = {page:'home',key:uid(), ...(locationRoute() || resume())}
     remember()
     return render(true)
   }

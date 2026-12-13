@@ -10,7 +10,7 @@ const safe=(name,id)=>{
 }
 const status=col('admin').doc('providers')
 const profile=Object.fromEntries(Object.entries(settings).map(([k,v])=>[k,v.provider+' · '+v.model]))
-const publish=online=>status.set({...profile,lastSeen:Date.now(),online})
+const publish=online=>status.set({...profile,lastSeen:Date.now(),online},{merge:true})
 const rows=async q=>(await q.get()).docs.map(s=>s.data())
 const active=j=>j?.status==='running'&&j.leaseUntil>Date.now()
 async function processJob(ref){
@@ -40,6 +40,8 @@ async function processJob(ref){
   const asset=job.asset||work?.asset
   const source=asset?(await safe('assets',asset).get()).get('bytes'):null
   if(asset&&!source)throw Error('Original not found')
+  // Resolve only the chosen photograph. Never include the portfolio library or captions.
+  const inspiration=job.kind==='generate' && !!asset && (await col('works').where('asset','==',asset).where('portfolio','==',true).limit(1).get()).size>0
   const competition=job.competitionId?(await safe('competitions',job.competitionId).get()).data():null
   const preferences=(await rows(col('preferences').orderBy('created','desc').limit(12))).map(p=>String(p.text).slice(0,500))
   const history=(await rows(col('jobs').where('threadId','==',job.threadId).limit(80)))
@@ -56,7 +58,7 @@ async function processJob(ref){
    })
    if(next==='stop')return
    if(next==='skip')continue
-   const output=await run({job,source,competition,preferences,history,index})
+   const output=await run({job,source,inspiration,competition,preferences,history,index})
    const saved=await db.runTransaction(async t=>{
     if(!await own(t))return false
     if(output.bytes){
@@ -64,7 +66,8 @@ async function processJob(ref){
      t.create(col('works').doc(id),{asset:id,thumb:output.thumb,title:output.reply||'Study '+(index+1),
        created:Date.now(),jobId:ref.id,parentId:job.workId||'',competitionId:job.competitionId||'',favorite:false,portfolio:false,notes:''})
     }
-    t.create(result,{...output.receipt,jobId:ref.id})
+    t.create(result,{...output.receipt,jobId:ref.id,inspiration})
+    if(!output.bytes)t.set(status,{lastReasonModel:output.receipt.model},{merge:true})
     t.update(ref,{completed:index+1,reply:output.bytes?'':output.reply})
     return true
    })
@@ -80,41 +83,55 @@ async function processJob(ref){
 preflight()
 if(process.argv[2]==='once'){
  await processJob(safe('jobs',process.argv[3]))
- await publish(false)
  await db.terminate()
 }else if(process.argv[2]==='listen'){
- // One bounded, event-driven session. No polling or scheduled restarts.
- await publish(true)
- let busy=false,stopping=false,timer,queue=[]
- const stop=async()=>{
+ // Keep one watch while the desktop session is open. The SDK handles transient reconnects.
+ // A terminal listener error exits to the bounded, local supervisor.
+ let busy=false,stopping=false,timer,queue=[],ready=false,closing=false
+ const finish=async()=>{
+  if(closing)return
+  closing=true
+  const deadline=setTimeout(()=>process.exit(1),15000)
+  try{await publish(false);await db.terminate()}finally{clearTimeout(deadline)}
+ }
+ const stop=(error)=>{
+  if(error){
+   process.exitCode=1
+   console.error('Watch interrupted',error.code||error.name)
+  }
   stopping=true
   clearTimeout(timer)
   unsubscribe()
-  if(!busy){await publish(false);await db.terminate()}
+  if(!busy)return finish()
  }
  async function drain(){
   if(busy||stopping)return
   busy=true
   try{
+   if(!ready){
+    await publish(true)
+    ready=true
+    console.log('Listening',new Date().toISOString())
+   }
    while(queue.length&&!stopping){
     const snap=queue.shift()
     await processJob(snap.ref)
     if(!stopping)await publish(true)
    }
-  }finally{busy=false;if(stopping)await stop()}
+  }finally{busy=false;if(stopping)await finish()}
  }
  const unsubscribe=col('jobs').where('status','in',['queued','running']).onSnapshot(snapshot=>{
   clearTimeout(timer)
   const pending=snapshot.docs.sort((a,b)=>a.get('created')-b.get('created'))
   const refresh=()=>{
+   if(stopping)return
    queue=pending.filter(s=>!active(s.data()))
    const expiry=Math.min(...pending.filter(s=>active(s.data())).map(s=>s.get('leaseUntil')))
    if(isFinite(expiry))timer=setTimeout(refresh,Math.max(100,expiry-Date.now()+200))
-   drain().catch(()=>stop())
+   drain().catch(stop)
   }
   refresh()
- },()=>stop())
- process.once('SIGINT',stop)
- process.once('SIGTERM',stop)
- setTimeout(stop,8*3600000).unref()
+ },stop)
+ process.once('SIGINT',()=>stop())
+ process.once('SIGTERM',()=>stop())
 }else throw Error('Use listen or once <job-id>')

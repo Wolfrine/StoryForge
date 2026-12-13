@@ -150,6 +150,17 @@ form>.picker svg {width:36px;height:36px}
 .attached,.mini {justify-content:flex-start;text-align:left;min-width:0;overflow-wrap:anywhere;max-width:100%}
 .attached img,.mini img {width:60px;height:66px;object-fit:contain}
 .attached .circle,.mini svg {margin-left:auto}
+.inspiration {background:var(--tint);border-radius:12px;padding-inline:15px}
+.inspiration summary {border:0;padding-block:14px;gap:10px}
+.inspiration p {font-size:.93rem;color:var(--sub)}
+.inspiration.attached {padding-block:12px;gap:12px}
+.inspiration.attached img {width:68px;height:91px;flex:none}
+.inspiration.attached small {margin:4px 0 0}
+.swatches {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));gap:14px;max-height:38svh;overflow:auto;padding:12px 7px}
+.swatches button {flex-direction:column;justify-content:flex-start;text-align:left;font-size:.95rem;max-width:150px}
+.swatches img {width:100%;aspect-ratio:4/5;object-fit:contain;background:var(--sheet)}
+.swatches button:is(:hover,:focus-visible) img {outline:2px solid var(--olive)}
+.swatches span {width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 form>.attached img {width:115px;height:140px}
 .turn {border-top:1px solid var(--line);padding:30px 0;scroll-margin-top:15px}
 .turn>*,.job p {margin-bottom:14px}
