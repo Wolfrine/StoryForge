@@ -1,0 +1,13 @@
+{
+  "name": "flora-atelier",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@google-cloud/firestore": "^7.11.6",
+    "esbuild": "0.25.12",
+    "firebase": "12.19.0",
+    "google-auth-library": "^10.5.0",
+    "lucide": "^0.577.0",
+    "sharp": "0.34.5"
+  }
+}

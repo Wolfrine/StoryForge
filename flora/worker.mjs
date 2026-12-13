@@ -1,0 +1,120 @@
+import {randomUUID} from 'node:crypto'
+import {studio} from './runtime.mjs'
+import {settings,preflight,run} from './providers.mjs'
+
+const root=studio(),db=root.firestore
+const col=n=>root.collection(n)
+const safe=(name,id)=>{
+ if(!/^[a-zA-Z0-9_-]{1,100}$/.test(id))throw Error('Invalid reference')
+ return col(name).doc(id)
+}
+const status=col('admin').doc('providers')
+const profile=Object.fromEntries(Object.entries(settings).map(([k,v])=>[k,v.provider+' · '+v.model]))
+const publish=online=>status.set({...profile,lastSeen:Date.now(),online})
+const rows=async q=>(await q.get()).docs.map(s=>s.data())
+const active=j=>j?.status==='running'&&j.leaseUntil>Date.now()
+async function processJob(ref){
+ const lease=randomUUID()
+ const job=await db.runTransaction(async t=>{
+  const j=(await t.get(ref)).data()
+  if(!j||!(j.status==='queued'||(j.status==='running'&&!active(j))))return
+  if((j.attempts||0)>=3){t.update(ref,{status:'failed',error:'Attempt limit reached. Please start a new study.'});return}
+  const image=['generate','edit'].includes(j.kind)
+  const count=image?Math.max(1,Math.min(5,Math.floor(j.count)||1)):1
+  const usage=col('usage').doc(new Date().toISOString().slice(0,10))
+  const key=image?'images':'notes', used=(await t.get(usage)).get(key)||0
+  if(used+count>(image?10:25)){
+    t.update(ref,{status:'failed',error:'Daily studio limit reached. Try tomorrow.'});return
+  }
+  t.set(usage,{[key]:used+count},{merge:true})
+  t.update(ref,{status:'running',lease,leaseUntil:Date.now()+360000,attempts:(j.attempts||0)+1,error:''})
+  return {...j,count}
+ })
+ if(!job)return
+ const own=async t=>{
+  const j=(await t.get(ref)).data()
+  return active(j)&&j.lease===lease
+ }
+ try{
+  const work=job.workId?(await safe('works',job.workId).get()).data():null
+  const asset=job.asset||work?.asset
+  const source=asset?(await safe('assets',asset).get()).get('bytes'):null
+  if(asset&&!source)throw Error('Original not found')
+  const competition=job.competitionId?(await safe('competitions',job.competitionId).get()).data():null
+  const preferences=(await rows(col('preferences').orderBy('created','desc').limit(12))).map(p=>String(p.text).slice(0,500))
+  const history=(await rows(col('jobs').where('threadId','==',job.threadId).limit(80)))
+    .filter(p=>p.status==='done'&&p.created<job.created).sort((a,b)=>a.created-b.created).slice(-6)
+    .map(p=>[p.prompt,p.reply?.slice(0,1500)])
+  for(let index=0;index<job.count;index++){
+   const id=ref.id+'-'+index
+   const result=col('receipts').doc(id)
+   const next=await db.runTransaction(async t=>{
+    if(!await own(t))return 'stop'
+    if((await t.get(result)).exists)return 'skip'
+    t.update(ref,{leaseUntil:Date.now()+360000})
+    return 'run'
+   })
+   if(next==='stop')return
+   if(next==='skip')continue
+   const output=await run({job,source,competition,preferences,history,index})
+   const saved=await db.runTransaction(async t=>{
+    if(!await own(t))return false
+    if(output.bytes){
+     t.create(col('assets').doc(id),{bytes:output.bytes,created:Date.now()})
+     t.create(col('works').doc(id),{asset:id,thumb:output.thumb,title:output.reply||'Study '+(index+1),
+       created:Date.now(),jobId:ref.id,parentId:job.workId||'',competitionId:job.competitionId||'',favorite:false,portfolio:false,notes:''})
+    }
+    t.create(result,{...output.receipt,jobId:ref.id})
+    t.update(ref,{completed:index+1,reply:output.bytes?'':output.reply})
+    return true
+   })
+   if(!saved)return
+   console.log(JSON.stringify({id,...output.receipt}))
+  }
+  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'done',finished:Date.now()})})
+ }catch(e){
+  console.error('Job failed',ref.id,e.code||e.name, e.message?.match(/^(Native turn failed|Expected exactly one native image|Provider disabled|Missing original|Original not found)$/)?.[0]||'')
+  await db.runTransaction(async t=>{if(await own(t))t.update(ref,{status:'failed',error:'The studio could not complete this request. Check the original and retry.'})})
+ }
+}
+preflight()
+if(process.argv[2]==='once'){
+ await processJob(safe('jobs',process.argv[3]))
+ await publish(false)
+ await db.terminate()
+}else if(process.argv[2]==='listen'){
+ // One bounded, event-driven session. No polling or scheduled restarts.
+ await publish(true)
+ let busy=false,stopping=false,timer,queue=[]
+ const stop=async()=>{
+  stopping=true
+  clearTimeout(timer)
+  unsubscribe()
+  if(!busy){await publish(false);await db.terminate()}
+ }
+ async function drain(){
+  if(busy||stopping)return
+  busy=true
+  try{
+   while(queue.length&&!stopping){
+    const snap=queue.shift()
+    await processJob(snap.ref)
+    if(!stopping)await publish(true)
+   }
+  }finally{busy=false;if(stopping)await stop()}
+ }
+ const unsubscribe=col('jobs').where('status','in',['queued','running']).onSnapshot(snapshot=>{
+  clearTimeout(timer)
+  const pending=snapshot.docs.sort((a,b)=>a.get('created')-b.get('created'))
+  const refresh=()=>{
+   queue=pending.filter(s=>!active(s.data()))
+   const expiry=Math.min(...pending.filter(s=>active(s.data())).map(s=>s.get('leaseUntil')))
+   if(isFinite(expiry))timer=setTimeout(refresh,Math.max(100,expiry-Date.now()+200))
+   drain().catch(()=>stop())
+  }
+  refresh()
+ },()=>stop())
+ process.once('SIGINT',stop)
+ process.once('SIGTERM',stop)
+ setTimeout(stop,8*3600000).unref()
+}else throw Error('Use listen or once <job-id>')
