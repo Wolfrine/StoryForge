@@ -25,7 +25,7 @@ const briefTime=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',hou
 const fmt=new Intl.NumberFormat('en-IN',{maximumFractionDigits:2})
 const number=x=>finite(x)?fmt.format(Number(x)):'—'
 const stamp=(t,full=false)=>finite(t)&&t>0&&t<8640000000000000?html`<time datetime="${isoTime(t)}">${(full?fullTime:briefTime).format(new Date(Number(t)))} IST</time>`:'Unconfirmed'
-const source=s=>s?.session?.simulated||s?.source==='simulated'?'Simulated session':s?.session?.recovered?'Recovered session':({
+const source=s=>s?.session?.simulated||s?.source==='simulated'?'Simulated session':s?.session?.estimated?'Possible missed session':s?.session?.recovered?'Recovered session':({
   initial:'Initial import',session:'After play',manual:'Manual refresh',chat:'Chat request',mcp:'Chat request',pwa:'Manual refresh',scheduled:'Scheduled refresh'
 }[s?.source] || (s?.session?.endedAt?'After play':'Roster check'))
 const duration=s=>{
@@ -56,20 +56,13 @@ const delta=(k,a,b)=>{
 const profile=s=>[s?.level?'Lv. '+s.level:'',s?.class].filter(Boolean).join(' · ')
 const qualify=s=>[profile(s),s?.league].filter(Boolean).join(' · ')
 const treeVersion=c=>c.treeVersion?'Tree '+String(c.treeVersion).replaceAll('_','.'):''
-const planPending=v=>!!v.state.plans?.[v.id]?.pending
-const planQueuedMessage='Plan queued. Waiting for the PC to confirm.'
-const suggestedPlan=v=>!!v.state.plans?.[v.id]?.suggested
-const pendingTag=v=>planPending(v)?html`<span class="pending-sync">Pending sync</span>`:suggestedPlan(v)?html`<span class="pending-sync suggestion">Suggested</span>`:''
-const headings={overview:'Overview',equipment:'Gear',skills:'Skills',tree:'Passive tree',sessions:'History',plan:'Next run',lab:'Build Lab'}
-const buildPages=['equipment','skills','tree']
+const headings={overview:'Overview',equipment:'Gear',skills:'Skills',tree:'Passive tree',sessions:'History',lab:'Compare'}
 const views=new WeakMap()
 const selectedItem=(v,id=v.id)=>list(v.state.roster).find(row=>row.id===id)
 const staleBuild=v=>{
   const row=selectedItem(v)
   return !!v.c&&(!row||row.missing||!row.revision||row.revision!==v.c.revision)
 }
-const planCopy=p=>({goal:p?.goal||'',steps:list(p?.steps).map(t=>({text:t.text||'',done:!!t.done}))})
-const canonicalPlan=p=>JSON.stringify(planCopy(p))
 const netDown=s=>s.offline||s.online===false
 const blocked=s=>!!s.busy||netDown(s)
 const running=s=>['pending','running'].includes(s.refresh?.state)
@@ -110,7 +103,7 @@ function cover(v) {
         <div class="engraving" aria-hidden="true"><span></span></div>
         ${loading?html`<p class="intro" role="status">Opening your ledger…</p>`:
           failed?html`<p class="intro">Your ledger couldn’t open.</p>`:
-          html`<p class="intro">See what changed after play. Try a different build and plan your next run.</p>`}
+          html`<p class="intro">Find your hardest hit, what limits it and which upgrade makes a difference.</p>`}
         ${s.error?notice(s.error,'warn'):''}
         ${!loading?html`<div class="cover-actions">
           ${failed?button('retry','Try again','refresh','primary large','',!!s.busy):button('signIn',s.busy?'Signing in…':'Sign in with Google','lock','primary large','',blocked(s))}
@@ -126,8 +119,8 @@ function cover(v) {
   </main>${v.modal==='help'?modal(v):''}`
 }
 
-function navItem(v,key,label=headings[key],group=false) {
-  const current=group?buildPages.includes(v.page):v.page===key
+function navItem(v,key,label=headings[key]) {
+  const current=v.page===key
   return html`<button type="button" data-action="page" data-key="${key}" class="nav-entry"${current?html` aria-current="page"`:''}>${icon(key,22)}<span>${label}</span></button>`
 }
 
@@ -161,8 +154,7 @@ function sidebar(v) {
 }
 function mobileNav(v) {
   return html`<nav class="dock" aria-label="Ledger">
-    ${navItem(v,'overview','Home')}${navItem(v,buildPages.includes(v.page)?v.page:'equipment','Build',true)}
-    ${navItem(v,'sessions','History')}${navItem(v,'plan','Plan')}${navItem(v,'lab','Lab')}
+    ${navItem(v,'overview','Home')}${navItem(v,'equipment','Gear')}${navItem(v,'skills','Skills')}${navItem(v,'tree','Tree')}${navItem(v,'lab','Compare')}
   </nav>`
 }
 
@@ -174,7 +166,7 @@ function top(v) {
     </div>
     <div class="pocket">${party(v,true)}</div>
     <div class="mast-row">
-      <nav class="chapters" aria-label="Ledger">${[['overview','Overview'],['equipment','Gear'],['skills','Skills'],['tree','Passives'],['sessions','History'],['plan','Next run'],['lab','Build Lab']].map(([key,label])=>navItem(v,key,label))}</nav>
+      <nav class="chapters" aria-label="Ledger">${[['overview','Overview'],['equipment','Gear'],['skills','Skills'],['tree','Passives'],['sessions','History'],['lab','Compare']].map(([key,label])=>navItem(v,key,label))}</nav>
       ${refreshButton(s,'outline')}
     </div>
   </header>`
@@ -197,40 +189,18 @@ function messages(v) {
   </section>`
 }
 
-function summary(v) {
-  const c=v.c,d=c.stats||{}
-  return html`<section class="profile">
-    <div class="vista"><p class="kicker">${profile(c)}</p>
-    <h1 id="ledger-heading" tabindex="-1">${c.name}</h1><p>${c.league}</p></div>
-    <div class="numbers">
-      <button data-action="page" data-key="skills"><span>${d.mainSkill||'Main skill'}</span><strong>${number(d.dps)} <small>DPS</small></strong></button>
-      <dl class="vitals">${['life','mana','es'].map(k=>statsRow(d,k))}</dl>
-    </div>
-  </section>`
-}
 function statsRow(stats,k) {
   return html`<div class="stat stat-${k}"><dt>${statsInfo[k][0]}</dt><dd class="${k==='freeSpirit'&&stats?.[k]<0?'loss':''}">${formatStat(k,stats?.[k])}</dd></div>`
 }
 const spiritWarning=stats=>finite(stats?.freeSpirit)&&stats.freeSpirit<0?notice('Reservations exceed available Spirit by '+number(-stats.freeSpirit)+'. Check active reservations in PoB before relying on these estimates.','warn'):''
-function defences(c) {
-  const d=c.stats||{}
-  return html`<section class="panel guard">
-    ${rule('','Resistances',icon('shield',22))}
-    <dl class="resists">${['fire','cold','lightning','chaos'].map(k=>html`<div class="resist r-${k}">
-      <dt>${statsInfo[k][0]}</dt><dd class="${Number(d[k])<0?'loss':''}">${formatStat(k,d[k])}</dd>
-      <dd class="track" aria-hidden="true"><progress value="${finite(d[k])?Math.max(0,Number(d[k])):0}" max="100"></progress></dd>
-    </div>`)}</dl>
-    ${button('page','Inspect gear','arrow','link','equipment')}
-  </section>`
-}
 function fullStats(c){
-  const d=c.stats||{}
+  const a=analysisFor(c),d={...c.stats,hit:a?.base?.hit??c.stats.hit}
   const group=(name,keys)=>html`<div><h3>${name}</h3><dl class="rows stat-rows">${keys.filter(k=>finite(d[k])).map(k=>statsRow(d,k))}</dl></div>`
   return html`<details data-keep="stats" class="breakdown"><summary>All stats &amp; PoB calculations</summary>
-    <div class="stat-pair">${group('Defences',['spirit','freeSpirit','armour','evasion','block','effectiveHP'])}
+    <div class="stat-pair">${group('Defences',['life','es','mana','spirit','freeSpirit','armour','evasion','block','effectiveHP','fire','cold','lightning','chaos'])}
       ${group(d.mainSkill||'Damage',['dps','crit','speed','hit','hitChance','dot'])}</div>
     ${list(c.quests).length?html`<h3>Quest rewards</h3>${lines(c.quests)}`:''}
-    <h3>Calculation assumptions</h3>${lines(c.assumptions,'Damage is a PoB estimate.')}
+    <h3>Calculation assumptions</h3>${lines([...list(c.assumptions),...list(a?.assumptions)],'Damage is a PoB estimate.')}
   </details>`
 }
 function lines(values,empty,cls='lines') {
@@ -307,59 +277,190 @@ const differs=(a,b)=>a.revision!==b.revision||a.experience!==b.experience||a.lev
 function lastChange(snaps){
   return snaps.findIndex((s,i)=>snaps[i+1]&&differs(s,snaps[i+1]))
 }
-function sessionPeek(v) {
-  const snaps=historyOf(v),i=lastChange(snaps)
-  return html`<button class="recap" data-action="history">
-    ${icon('sessions',22)}<span>${i<0?snaps.length>1?'No changes across '+snaps.length+' checks':'First snapshot saved':html`<strong>Last change · ${stamp(readTime(snaps[i]))}</strong> ${smallDelta(snaps[i+1],snaps[i])}`}</span>
-    <b>History</b>${icon('next',16)}
-  </button>`
+const analysisFor=c=>c?.analysis?.revision===c?.revision&&c?.analysis?.skill===c?.stats?.mainSkill?c?.analysis:null
+const mainGroup=c=>list(c.skills).find(x=>x.main)||list(c.skills).find(x=>x.name===c.stats.mainSkill)
+const metricName=a=>a?.metric==='dps'?'DPS':'hit'
+const gainText=(value,suffix='%')=>finite(value)?signed(value)+suffix:'—'
+const positive=(value,label='')=>html`<strong class="${value>0?'gain':value<0?'loss':'neutral'}">${gainText(value)}${label}</strong>`
+const choiceName=x=>x?.points?x.name+' · '+x.points+' pt'+(x.points>1?'s':''):x?.replaces?x.replaces+' → '+x.name:x?.slot?x.name:'Link '+x.name
+function amount(p){
+  if(!p?.amount)return 'Price unavailable'
+  const val=p.ex>0&&p.amount<1&&p.unit==='divine'?'≈ '+number(p.ex)+' Exalted':(p.amount<.01?p.amount.toPrecision(2):number(p.amount))+' '+p.unit
+  return val+' · '+number(p.count)+' listings'+(p.variants>1?' · variants differ':'')
 }
-// Offer a direct comparison only when a step names exactly one equipped item.
-function stepText(v,text){
-  if(!text)return 'Untitled step'
-  const matches=list(v.c.items).flatMap((item,index)=>{
-    const name=slotItem(item)
-    const start=text.toLowerCase().indexOf(name.toLowerCase())
-    return start>=0&&name.length>4&&canReplaceItem(item)?[{index,name,start}]:[]
-  })
-  if(matches.length!==1)return text
-  const {index,name,start}=matches[0]
-  return html`${text.slice(0,start)}<button class="jump" title="Compare in Build Lab" data-action="try-item" data-key="${index}">${text.slice(start,start+name.length)}</button>${text.slice(start+name.length)}`
+function question(id,heading,answer,reading,body){
+  return html`<details class="question" data-keep="question-${id}">
+    <summary><span class="q-index" aria-hidden="true">0${id}</span><span class="q-main"><strong>${heading}</strong>
+    <span class="q-answer">${answer}</span></span>${reading?html`<span class="q-result">${reading}</span>`:''}</summary>
+    <div class="evidence">${body}</div>
+  </details>`
 }
-function priority(v) {
-  const d=v.draft,p=d.plan,steps=p.steps,done=steps.filter(t=>t.done).length
-  const first=steps.findIndex(t=>!t.done),rec=list(v.state.recommendations)[0]
-  const dirty=canonicalPlan(p)!==d.savedPlan||!!d.newStep||d.planConflict
-  const step=(t,i)=>html`<li class="${t.done?'finished':''}">
-    <button type="button" aria-label="${t.done?'Reopen':'Complete'} step ${i+1}" aria-pressed="${t.done}" data-action="quick-step" data-key="${i}"${disabled(blocked(v.state)||d.saving||planPending(v))}>${t.done?icon('check',16):i+1}</button>
-    <span>${stepText(v,t.text)}</span></li>`
-  return html`<section class="panel mission">
-    <div class="rowhead"><p class="kicker">Next run ${dirty?' · Draft':pendingTag(v)}</p>${button('page',steps.length||p.goal?'Edit plan':'Plan run','arrow','link','plan')}</div>
-    <h2>${p.goal||(steps.length?first<0?'All steps complete':'Your priorities':rec?.title||'Choose a goal')}</h2>
-    ${!steps.length&&!p.goal&&rec?hint(rec.detail):''}
-    ${first>=0?html`<ol class="checklist">${step(steps[first],first)}</ol>`:''}
-    <div class="mission-actions">
-    ${steps.length>1||done?html`<details data-keep="other-steps"><summary>${done} / ${steps.length} done</summary>
-      <ol class="checklist">${steps.map((t,i)=>i===first?'':step(t,i))}</ol></details>`:''}
-    ${dirty&&!d.quick?button('page','Review unsaved edits','plan','link','plan'):suggestedPlan(v)?button('save-plan','Save plan','check','outline','',blocked(v.state)||d.saving||planPending(v)):''}
+const labelValue=(name,detail,value)=>html`<div class="measure"><div><strong>${name}</strong>${detail?html`<small>${detail}</small>`:''}</div><span>${value}</span></div>`
+const cap=(text)=>html`<h3 class="evidence-title">${text}</h3>`
+const labelOf=x=>x.slot?x.slot+' · '+x.line:x.name
+const struck=(m)=>m&&finite(m.hit)?number(m.hit)+' hit':finite(m?.dps)?number(m.dps)+' DPS':'No hit estimate'
+const hitRange=(lo,hi)=>finite(lo)&&hi>0?number(lo)+' – '+number(hi):'—'
+function hero(v,a){
+  const c=v.c,d=c.stats,m=a?.base||d
+  const stat=(label,val)=>html`<div><dt>${label}</dt><dd>${val}</dd></div>`
+  return html`<header class="panorama">
+    <div class="hero-copy"><p class="kicker">${profile(c)}</p>
+      <h1 id="ledger-heading" tabindex="-1">${c.name}</h1>
+      <p>${c.league}</p></div>
+    <div class="hit-readout"><p>${d.mainSkill}</p>
+      <dl>${stat(m.hand?'Hit · '+(m.hand==='Main hand'?'main':'off'):'Avg. hit',number(m.hit))}${stat('Crit',formatStat('crit',m.crit))}${stat('DPS',number(m.dps))}</dl>
     </div>
-  </section>`
+  </header>`
+}
+function power(v,a,effects){
+  const c=v.c,g=mainGroup(c),m=a?.base||c.stats
+  const winner=effects.filter(x=>x.loss>0).sort((x,y)=>y.loss-x.loss)[0]
+  const causes=winner?html`${labelOf(winner)}`:g?.granted?g.name+' comes from '+g.source:g?.supports?.length?g.name+' with '+g.supports.map(x=>x.name).join(' and '):'PoB selected '+c.stats.mainSkill
+  const elements=Object.entries(m.types||{}).sort((x,y)=>y[1]-x[1])
+  const total=elements.reduce((n,x)=>n+x[1],0)
+  return question(1,'Where is my power coming from?',causes,winner?html`${positive(-winner.loss)} <small>without it</small>`:null,html`
+    ${elements.length?html`<div class="mix">${elements.map(([type,val])=>html`<i class="type-${type}" style="flex:${Number(val)||0}"></i>`)}</div>
+    <div class="mix-labels">${elements.map(([type,val])=>html`<span>${type} · ${number(val/total*100)}%</span>`)}</div>`:''}
+    ${a?html`<div class="facts">
+      ${labelValue('Saved target',a.targetLabel||a.base?.targetLabel||'PoB default configuration',struck(m))}
+      ${labelValue('Normal hit',hitRange(m.min,m.max),number(m.normal))}
+      ${m.crit>0?labelValue('Critical hit',hitRange(m.critMin,m.critMax),number(m.critical)):''}
+      ${a.boss?labelValue('Standard boss',a.boss.max>0?'Normal hit '+hitRange(a.boss.min,a.boss.max):'PoB target preset',struck(a.boss)):''}
+      ${finite(m.chance)?labelValue('Hit chance',m.hand||'Selected skill',number(m.chance)+'%'):''}
+    </div>`:''}
+    ${a?.boss?.critMax>0&&a.boss.crit>0?hint('Against a standard boss, a critical hit ranges from '+hitRange(a.boss.critMin,a.boss.critMax)+' at '+number(a.boss.crit)+'% critical chance.'):''}
+    ${hint('PoB estimates a single hit against its configured target. Enemy life, overlapping hits and phases can change a kill.')}
+    ${effects.some(x=>x.loss>0)?html`${cap('What you lose by removing one effect')}
+      ${effects.filter(x=>x.loss>0).sort((x,y)=>y.loss-x.loss).slice(0,8).map(x=>labelValue(x.line,x.slot||'Support',positive(-x.loss,' '+metricName(a))))}
+      ${hint('Each change starts from the equipped build. These percentages overlap.')}`:''}
+    ${list(a?.skills).length?html`${cap('Damage by skill')}
+      ${a.skills.map(s=>labelValue(s.name,s.result.hit!=null?number(s.result.hit)+' average hit':'Hit unavailable',number(s.result.dps)+' DPS'))}`:''}
+    ${button('page','See skills & supports','skills','link','skills')}
+    ${fullStats(c)}
+  `)
+}
+function constraints(v,a,effects){
+  const c=v.c,g=mainGroup(c),warn=[...new Set([...list(c.warnings),...list(a?.warnings)])]
+  const zero=effects.filter(x=>x.loss===0&&x.without?.dps!=null&&a?.base?.dps===x.without.dps&&/damage|attack|spell|accuracy|cast speed|crit|penetrat/i.test(x.line))
+  const critLock=c.stats.crit===0&&g?.supports?.some(x=>x.enabled!==false&&x.name==='Controlled Destruction')
+  const loss=effects.filter(x=>x.loss<0).sort((x,y)=>x.loss-y.loss)[0]
+  const risks=g?.granted?'Replacing '+g.slot+' can remove '+g.name+'.':''
+  const first=c.stats.freeSpirit<0?'Spirit shortfall of '+number(-c.stats.freeSpirit)+'. Check reservations.':
+    critLock?'Controlled Destruction stops '+g.name+' from landing critical hits.':
+    loss?'Removing '+loss.line+' raises '+metricName(a)+' by '+number(-loss.loss)+'%.':
+    zero.length?zero[0].line+' adds no measured damage to '+c.stats.mainSkill+'.':
+    warn[0]||risks||(!a?'Only imported requirements are available.':'No blocking issue reported for '+c.stats.mainSkill+'.')
+  const flagged=warn.filter(x=>x!==first&&!x.includes('grants '+g?.name)&&!(critLock&&x.includes('Controlled Destruction')))
+  const rewards=[...new Set([...list(c.quests),...list(a?.questStats)])]
+  return question(2,'What’s holding me back?',first,null,html`
+    ${risks?hint(risks):''}
+    ${flagged.length?lines(flagged):''}
+    ${zero.length?html`${cap('No measured hit or DPS gain')}
+      ${zero.map(x=>labelValue(x.line,x.slot||'Support','0%'))}
+      ${hint('These can still affect survivability, utility, other skills or conditions outside the model.')}`:''}
+    ${cap('Requirements & defences')}
+    ${labelValue('Free Spirit','After reservations',number(c.stats.freeSpirit))}
+    ${labelValue('Elemental resistance','Fire / Cold / Lightning',['fire','cold','lightning'].map(k=>formatStat(k,c.stats[k])).join(' / '))}
+    ${labelValue('Life / Shield / Mana','Current build',[c.stats.life,c.stats.es,c.stats.mana].map(number).join(' / '))}
+    ${cap('Permanent rewards')}
+    ${lines(rewards,'No rewards confirmed in this import.')}
+    ${hint('Only granted bonuses visible in the character import can be confirmed.')}
+    ${button('page','Inspect equipment','equipment','link','equipment')}
+  `)
+}
+function costs(x,a){
+  const lost=[]
+  const m=x.after
+  for(const [k,label] of [['life','life'],['es','shield'],['fire','fire resist'],['cold','cold resist'],['lightning','lightning resist'],['spirit','free Spirit'],['dps','DPS']]){
+    if(finite(m?.[k])&&finite(a?.base[k])&&m[k]<a.base[k]-.01)lost.push(signed(m[k]-a.base[k])+' '+label)
+  }
+  if(m?.cost>a?.base?.cost)lost.push('+'+number(m.cost-a.base.cost)+' mana cost')
+  return lost.length?' · '+lost.slice(0,3).join(', '):''
+}
+function upgrades(v,a){
+  const paths=list(a?.paths),supports=list(a?.supports),uniques=list(a?.uniques)
+  const best=[...paths,...supports,...uniques].sort((x,y)=>y.gain-x.gain)[0]
+  const skill=a?.skill||v.c.stats.mainSkill, metric=metricName(a)
+  const find=best?choiceName(best)+(best.slot?' · '+best.slot:''):!a?'Waiting for a verified PoB comparison.':'No verified increase among the changes checked.'
+  const gain=best?positive(best.gain,' '+metric):null
+  const row=(x,detail)=>labelValue(x.name,detail+costs(x,a),positive(x.gain))
+  return question(3,'What gives me the biggest damage increase?',find,gain,html`
+    ${best?html`${labelValue(skill+' · '+metric,'Best tested single change',number(a.base[a.metric])+' → '+number(best.after[a.metric]))}`:''}
+    ${paths.length?html`${cap('Passives by gain per point')}
+      ${paths.slice(0,5).map(x=>html`<div class="path-choice">${row(x,number(x.perPoint)+'% per point · '+list(x.route).map(p=>p.name).join(' → '))}
+      ${button('route','Show on tree','tree','link',x.id)}</div>`)}`:''}
+    ${supports.length?html`${cap('Support alternatives')}
+      ${supports.slice(0,5).map(x=>row(x,x.replaces?'Replace '+x.replaces:'Requires an open support socket'))}`:''}
+    ${uniques.length?html`${cap('Equipment by damage')}
+      ${uniques.slice(0,3).map(x=>row(x,x.slot+' · '+amount(x.price)))}`:''}
+    ${a?hint(number(a.tests)+' PoB calculations · '+metric+' change for '+skill+'. Check point, socket and attribute requirements.'):hint('The PC calculates this list from the saved build.')}
+    ${button('page','Compare another change','lab','link','lab')}
+  `)
+}
+function shopping(v,a,effects){
+  const gear=list(a?.uniques),craft=list(a?.craft)
+  const pick=gear.find(x=>x.name===a?.bestValue)||gear.find(x=>x.price)||gear[0]
+  const keep=effects.filter(x=>x.slot&&x.loss>0).sort((x,y)=>y.loss-x.loss)[0]
+  const g=mainGroup(v.c),market=a?.market
+  const old=market?.stale||Date.now()-(market?.at||0)>7200000
+  const first=pick?pick.name+' · '+(pick.price?amount(pick.price).split(' · ')[0]+(old?' (older price)':''):pick.slot):craft.length?craft[0].slot+' · '+craft[0].name:keep?'Look for '+keep.line+' on '+keep.slot:g?.granted?'Keep a source of '+g.name+' when swapping '+g.slot+'.':'Compare a drop against '+v.c.stats.mainSkill+'.'
+  return question(4,'What should I look for, buy or craft?',first,pick?positive(pick.gain,' '+metricName(a)):null,html`
+    ${gear.length?html`${cap(a.bestValue?'Unique upgrades · best value first':'Unique upgrades')}
+      ${[pick,...gear.filter(x=>x!==pick)].slice(0,6).map(x=>labelValue(x.name,x.slot+' · '+amount(x.price)+costs(x,a),positive(x.gain)))}
+      ${hint('PoB uses a modelled roll. Prices vary by roll and availability.')}`:''}
+    ${market?.at?html`<p class="small">poe.ninja · ${v.c.league} · ${old?'Older prices · ':''}${stamp(market.at)}</p>`:hint('No verified unique price feed for this snapshot.')}
+    ${market?.rate?.exPerDiv?hint(html`GGG exchange · 1 Divine ≈ ${number(market.rate.exPerDiv)} Exalted · ${stamp(market.rate.hour)}`):''}
+    ${craft.length?html`${cap('Modifiers worth looking for')}
+      ${craft.slice(0,6).map(x=>labelValue(x.name,x.slot+' · '+x.affix+' · item level '+x.level+'+'+costs(x,a),positive(x.gain)))}
+      ${hint('One hypothetical high roll at a time. Check open affixes and conflicting modifiers before spending currency.')}`:''}
+    ${hint('Copy an item in game and paste it here to compare. Your backpack and stash stay private.')}
+    ${button('page','Compare an item','lab','outline','lab')}
+  `)
+}
+function latest(v){
+  const snapshots=historyOf(v).filter(x=>!x.session?.simulated&&x.source!=='simulated')
+  const end=snapshots[0]
+  const after=snapshots.findIndex(x=>x.source==='session'&&!x.session?.estimated)
+  const prev=after>=0?snapshots[after+1]:snapshots[1]
+  const current=after>=0?snapshots[after]:end
+  const changed=prev&&current&&differs(prev,current)
+  const answer=prev?changed?smallDelta(prev,current):after>=0?'No build or XP changes in the last session.':'No changes since the previous check.':'First confirmed build. Waiting for another check.'
+  const comparable=prev&&current&&prev.stats.mainSkill===current.stats.mainSkill&&prev.stats.hit>0&&finite(current.stats.hit)
+  return question(5,'What changed since I last played?',answer,comparable&&changed&&current.stats.hit!==prev.stats.hit?positive((current.stats.hit/prev.stats.hit-1)*100,' hit'):null,html`
+    ${current?hint(html`${source(current)} · ${stamp(readTime(current))}`):''}
+    ${prev?hint(html`Compared with ${stamp(readTime(prev))} · ${source(prev)}`):''}
+    ${changed?html`${labelValue('Selected skill',prev.stats.mainSkill,current.stats.mainSkill)}
+      ${comparable?labelValue('Average hit',number(prev.stats.hit)+' → '+number(current.stats.hit),delta('hit',prev.stats.hit,current.stats.hit)):''}
+      ${changes(prev,current).items.map(([a,b])=>labelValue((a||b).slot,slotItem(a),slotItem(b)))}`:''}
+    ${after<0?hint('No confirmed game exit in this history. This compares roster checks.'):''}
+    ${after>0&&end&&differs(current,end)?hint('A newer manual check found more changes. Open history to compare.'):''}
+    ${button('history','Compare saved builds','sessions','link')}
+  `)
 }
 function overview(v) {
-  const c=v.c
-  return html`${summary(v)}
-    <button class="phone-time" data-action="modal" data-key="status"><span class="status-dot ${statusColor(v.state)}"></span>Checked ${stamp(selectedItem(v)?.checkedAt||c.checkedAt)} ${icon('next',16)}</button>
-    <div class="focus-grid">${priority(v)}${defences(c)}</div>
-    ${sessionPeek(v)}${spiritWarning(c.stats)}
-    ${list(c.warnings).length?notice(lines(c.warnings),'warn'):''}
-    ${fullStats(c)}`
+  const a=analysisFor(v.c),row=selectedItem(v)
+  const effects=[...list(a?.links),...list(a?.lines)].filter(x=>x.line&&finite(x.loss))
+  return html`${hero(v,a)}
+    ${a&&row?.analysisError?notice('The last recalculation failed. Showing the previous verified analysis for this build.','warn'):''}
+    ${!a&&row?.analysisError?notice('PoB could not verify all comparisons for this character. Showing the saved build.','warn'):''}
+    <section class="questions" aria-label="Character analysis">
+      ${power(v,a,effects)}${constraints(v,a,effects)}${upgrades(v,a)}${shopping(v,a,effects)}${latest(v)}
+    </section>
+    <div class="footnotes">
+      <button data-action="modal" data-key="status"><i class="status-dot ${statusColor(v.state)}"></i>${stamp(row?.checkedAt||v.c.checkedAt)} · ${a?number(a.tests)+' calculations':'Saved build'}</button>
+      ${button('modal','Compare roster','person','link','roster')}
+      ${button('copy','Copy for ChatGPT','copy','link','discussion')}
+    </div>
+    ${v.draft.prompt?html`<label>Discussion prompt<textarea readonly rows="5" data-input="prompt">${v.draft.prompt}</textarea></label>`:''}
+    ${list(a?.incomplete).length?hint('Some comparisons were skipped · '+a.incomplete.join(', ')):''}
+  `
 }
 function titleBlock(v,subtitle) {
   return html`<div class="page-title">
     <div><p class="kicker">${v.c.name} · ${profile(v.c)}</p><h1 id="ledger-heading" tabindex="-1">${headings[v.page]}</h1>
       ${subtitle?hint(subtitle):''}
 
-    </div>${buildPages.includes(v.page)?html`<div class="tabs build-tabs" role="group" aria-label="Build sections">${buildPages.map(p=>navItem(v,p,p==='tree'?'Tree':headings[p]))}</div>`:''}
+    </div>
   </div>`
 }
 const rarity=i=>['normal','magic','rare','unique','relic','gem'].includes(String(i?.rarity).toLowerCase())?String(i.rarity).toLowerCase():'normal'
@@ -379,6 +480,18 @@ const itemTraits=i=>[finite(i.level)?'Item level '+i.level:'',quality(i),i.activ
 const granted=(skill,item)=>skill?.granted&&skill.source&&[item.name,item.base].filter(Boolean).some(s=>String(skill.source).toLowerCase()===String(s).toLowerCase())
 const canReplaceItem=item=>!!item?.slot&&!/^Jewel /i.test(item.slot)
 const canReplaceSkill=g=>!!g&&!g.source&&!g.granted
+function equipmentLines(c,item){
+  const a=analysisFor(c)
+  if(!a||!list(item.mods).length)return lines(item.mods,item.text?'':'No modifiers recorded.','mods')
+  const normalize=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'')
+  return html`<ul class="mods annotated">${item.mods.map(line=>{
+    const effect=list(a.lines).find(x=>x.slot===item.slot&&normalize(x.line)===normalize(line))
+    const grant=list(c.skills).find(g=>g.granted&&g.slot===item.slot&&line.includes(g.name))
+    return html`<li>${line}${grant?html`<small>Grants ${grant.name}</small>`:effect&&finite(effect.loss)?
+      html`<small class="${effect.loss?'':'quiet'}">${effect.loss?'Without this · '+gainText(-effect.loss)+' '+metricName(a):
+        finite(effect.without?.dps)&&effect.without.dps!==a.base.dps?'Affects DPS, same hit':'No measured '+metricName(a)+' change'}</small>`:''}</li>`
+  })}</ul>`
+}
 function equipment(v) {
   const items=list(v.c.items),skills=list(v.c.skills)
   return html`${titleBlock(v,[items.length+' items',weaponSet(v.c.weaponSet)].filter(Boolean).join(' · '))}
@@ -390,7 +503,7 @@ function equipment(v) {
         return html`<article class="piece item rarity-${rarity(item)}">
           <div><p class="kicker">${item.slot}${item.active===false?' · Inactive':''}</p><strong class="item-name">${slotItem(item)}</strong>
             <small>${[item.base!==item.name?item.base:'',item.rarity].filter(Boolean).join(' · ')}</small></div>
-          <div>${lines(item.mods,item.text?'':'No modifiers recorded.','mods')}
+          <div>${equipmentLines(v.c,item)}
             <details data-keep="slot-${i}"${!list(item.mods).length?html` open`:''}><summary>Item details</summary>
               ${hint(itemTraits(item))}${grants.length?lines(grants.map(skillLine)):''}
               ${item.text?html`<pre class="item-text">${item.text}</pre>`:''}</details></div>
@@ -410,6 +523,10 @@ function supports(g) {
   return list(g.supports).length?html`<ul class="supports">${g.supports.map(t=>html`<li><span class="socket"></span><span>${skillTitle(t)}${gemTraits(t)?html`<small class="support-info ${t.triggered?'triggered':''}">${gemTraits(t)}</small>`:''}</span><small>${skillLevel(t)}</small></li>`)}</ul>`:
     hint('No linked supports')
 }
+function skillMeasure(c,g){
+  const m=list(analysisFor(c)?.skills).find(s=>s.group===g.group)?.result
+  return m?html`<p class="skill-numbers">${struck(m)}${finite(m.hit)&&finite(m.dps)?' · '+number(m.dps)+' DPS':''}</p>`:''
+}
 function skills(v){
   const groups=list(v.c.skills),main=v.c.stats?.mainSkill
   const rank=g=>(g.main??(g.name===main))?0:list(g.supports).length?1:g.source?3:2
@@ -419,7 +536,7 @@ function skills(v){
       const slot=g.granted?list(v.c.items).findIndex(item=>granted(g,item)):-1
       return html`<article class="spell ${rank(g)===0?'chosen':''}">
         <div><p class="kicker">${[!rank(g)?'Main skill':'',g.granted?'Granted':g.source?'Built-in':'',skillLevel(g)].filter(Boolean).join(' · ')||'Skill'}</p>
-        <h2>${skillTitle(g)}</h2><small>${[gemTraits(g),g.source].filter(Boolean).join(' · ')}</small></div>
+        <h2>${skillTitle(g)}</h2>${skillMeasure(v.c,g)}<small>${[gemTraits(g),g.source].filter(Boolean).join(' · ')}</small></div>
         <div>${list(g.supports).length?supports(g):''}</div>
         ${canReplaceSkill(g)?button('try-skill','Compare','lab','outline',i):slot>=0&&canReplaceItem(v.c.items[slot])?button('try-item','Compare item','lab','outline',slot):''}
       </article>`
@@ -466,17 +583,20 @@ function nodeInfo(v,lab) {
   const d=v.draft,g=treeModel(v),n=g.byId.get(d.node)
   if(!n)return hint('Select a node on the map or from the list.')
   const canTry=trialNode(n)
+  const a=analysisFor(v.c), path=list(a?.paths).find(x=>x.id===n.id)
   return html`<div class="node-info" aria-live="polite">
     <p class="kicker">${n.allocated?'Allocated':n.adjacent?'Adjacent':'Unallocated'}${choiceSet(n)?' · '+choiceSet(n):''} · #${n.id}</p>
     <h3>${n.name}</h3>
+    ${path?html`<p class="route-note">${positive(path.gain,' '+metricName(a))} · ${path.points} pt · ${list(path.route).map(p=>p.name).join(' → ')}</p>`:''}
     ${lines(n.stats,n.plotted?'No additional stats listed.':'This ID is absent from the map.')}
     ${lab?hint(canTry?(n.allocated?'Try removing this passive.':'Try allocating this passive.'):'Choose an allocated or directly adjacent node.'):
-      canTry?button('try-passive',n.allocated?'Try removing in Lab':'Try adding in Lab','lab','link',n.id):
-      hint(n.allocated?'This node stays in place.':'Only adjacent nodes can be added in Build Lab.')}
+      canTry?button('try-passive',n.allocated?'Compare removal':'Compare addition','lab','link',n.id):
+      hint(n.allocated?'This node stays in place.':'Only adjacent nodes can be added in Compare.')}
   </div>`
 }
 function atlasPanel(v,lab=false) {
   const g=treeModel(v),d=v.draft
+  if(!g.byId.has(d.node)&&!lab&&g.byId.has(d.camera.focus))d.node=d.camera.focus
   if(!g.byId.has(d.node))d.node=(g.nodes.find(n=>n.allocated&&/notable|keystone/i.test(n.type))||g.nodes.find(trialNode)||g.nodes.find(n=>n.allocated)||g.nodes[0])?.id
   return html`<section class="atlas ${lab?'lab-atlas':''}">
     <div class="map-column">
@@ -504,11 +624,12 @@ function tree(v) {
   return html`${titleBlock(v,html`${treeVersion(v.c)?treeVersion(v.c)+' · ':''}${treeModel(v).allocated.size} nodes recorded. Drag to pan, pinch to zoom or use the controls.`)}${atlasPanel(v)}`
 }
 
-function compareStats(a={},b={}) {
+function compareStats(a={},b={},eligible=true) {
   a=a||{};b=b||{}
-  const keys=Object.keys(statsInfo).filter(k=>finite(a[k])||finite(b[k]))
+  const skillsMatch=a.mainSkill===b.mainSkill&&eligible
+  const keys=Object.keys(statsInfo).filter(k=>finite(a[k])||finite(b[k])).filter(k=>skillsMatch||!['hit','dps','speed','dot','crit','hitChance'].includes(k))
   return html`<div class="stat-table">
-    ${(a.mainSkill||b.mainSkill)?hint(a.mainSkill===b.mainSkill?'Main skill · '+(a.mainSkill||'Unknown'):'Main skill changed from '+(a.mainSkill||'none')+' to '+(b.mainSkill||'none')+'. Compare DPS with care.'):''}
+    ${(a.mainSkill||b.mainSkill)?hint(a.mainSkill===b.mainSkill?'Main skill · '+(a.mainSkill||'Unknown'):'Main skill changed from '+(a.mainSkill||'none')+' to '+(b.mainSkill||'none')+'. Damage changes are hidden because the skills differ.'):''}
     ${keys.length?html`<table>
       <caption class="sr">Stat changes</caption>
       <thead><tr><th scope="col">Stat</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
@@ -588,58 +709,6 @@ function sessions(v) {
     </div>`
 }
 
-function recommendations(v) {
-  const recs=list(v.state.recommendations)
-  return html`<section class="panel advice">
-    ${rule('','Suggestions',icon('locate',24))}
-    ${recs.length?recs.map((r,i)=>{
-      const added=v.draft.plan.steps.some(t=>t.text===r.title)
-      return html`<article>
-        <details data-keep="rec-${i}"><summary>${r.title}</summary>${hint(r.detail)}</details>
-        ${button('add-rec',added?'In your plan':'Add to plan',added?'check':'plus','link',i,added||v.draft.plan.steps.length>=12)}
-      </article>`
-    }):hint('No recommendations yet. Choose your own goal or discuss the build in ChatGPT.')}
-  </section>`
-}
-function planPage(v) {
-  const d=v.draft,p=d.plan,s=v.state
-  const changed=canonicalPlan(p)!==d.savedPlan
-  return html`${titleBlock(v,'')}
-    <div class="plan-grid">
-      <section class="panel planner">
-        <div class="rowhead"><h2>Goal ${pendingTag(v)}</h2>
-        ${button('save-plan',s.busy?'Working…':planPending(v)?'Pending sync':'Save plan','check','primary','',blocked(s)||d.saving||planPending(v))}</div>
-        ${d.planConflict?notice('The saved plan changed elsewhere. Reload it or save this version deliberately.','warn'):''}
-        <label><span class="sr">Goal</span><textarea data-input="goal" rows="2" maxlength="360" autocomplete="off" spellcheck="false" placeholder="What would make this run a success?">${p.goal}</textarea></label>
-        <h3>Priorities</h3>
-        <ol class="task-list">${p.steps.map((t,i)=>html`<li class="task ${t.done?'done':''}">
-          <button class="task-check" type="button" aria-label="${t.done?'Mark unfinished':'Complete'} step ${i+1}" data-action="toggle" data-key="${i}" aria-pressed="${t.done}">${t.done?icon('check'):i+1}</button>
-          <textarea rows="2" aria-label="Priority ${i+1}" data-input="step" data-key="${i}" autocomplete="off" spellcheck="false" maxlength="240" required>${t.text}</textarea>
-          <div class="task-controls">${square('earlier','Move step '+(i+1)+' up','up',i,i===0)}${square('later','Move step '+(i+1)+' down','down',i,i===p.steps.length-1)}${square('remove-step','Remove step '+(i+1),'trash',i)}</div>
-        </li>`)}</ol>
-        ${p.steps.length>=12?hint('Your plan has 12 steps. Remove a step to add another.'):html`<form data-add-step class="add-step">
-          <input aria-label="New step" type="text" data-input="new-step" value="${d.newStep}" autocomplete="off" spellcheck="false" maxlength="240" required placeholder="Add a step">
-          ${button('add-step','Add','plus','outline')}
-        </form>`}
-        <div class="plan-actions">
-          ${button('save-plan',s.busy?'Working…':planPending(v)?'Pending sync':suggestedPlan(v)?'Save as my plan':'Save plan','check','primary','',blocked(s)||d.saving||planPending(v))}
-          ${button('reset-plan',d.planConflict?'Reload plan':'Discard edits','undo','ghost','',d.saving)}
-        </div>
-        <p class="hint" data-plan-status>${netDown(s)?'Drafts stay in memory. Reconnect to save.':changed||d.newStep?'Unsaved changes':planPending(v)?'Waiting for the PC to confirm these changes.':suggestedPlan(v)?'These suggestions follow your build. Save a personal plan to keep them.':'Showing your saved plan.'}</p>
-      </section>
-      ${recommendations(v)}
-      <section class="panel chat">
-        ${rule('ChatGPT · PTI Apps','Take it to ChatGPT')}
-        ${hint('Copy a prompt for your private ChatGPT connection. Paste it into a chat with PTI Apps enabled.')}
-        <div class="prompt-actions">
-          ${button('copy','Copy discussion prompt','copy','outline','discussion')}
-          ${button('copy','Copy Refresh all prompt','refresh','outline','refresh')}
-        </div>
-        ${d.prompt?html`<label>Prompt<textarea readonly rows="6" data-input="prompt">${d.prompt}</textarea></label>`:''}
-      </section>
-    </div>`
-}
-
 function labItem(v) {
   const items=list(v.c.items),d=v.draft,slots=itemSlots(items)
   if(!slots.includes(d.slot))d.slot=slots[0]
@@ -650,7 +719,7 @@ function labItem(v) {
       <label>Equipment slot<select data-input="slot">${slots.map(s=>html`<option value="${s}"${selected(s===d.slot)}>${s}${items.some(i=>i.slot===s)?'':' · Empty'}</option>`)}</select></label>
       ${items.some(i=>!canReplaceItem(i))?hint('Socketed jewels stay in Equipment.'):''}
       <label>Candidate item<textarea data-input="item" rows="8" maxlength="12000" placeholder="Paste the copied item text from PoE2 or PoB" spellcheck="false" autocomplete="off">${d.item}</textarea></label>
-      ${hint('Use the full text, including rarity, item type and modifiers.')}
+      ${hint('Paste directly on Home for automatic comparison when the slot is clear. Choose a slot here for rings or swaps.')}
     </div>
     <section class="incumbent"><p class="kicker">Equipped now</p>${itemInfo(item,true)}
       ${skills.length?notice('Granted skills at risk · '+skills.map(skillTitle).join(', '),'warn'):''}
@@ -688,7 +757,8 @@ function labResult(v) {
       ${list(sim.lostSkills).length?notice(html`<strong>Lost skills</strong>${lines(sim.lostSkills)}`,'warn'):''}
       ${list(sim.gainedSkills).length?notice(html`<strong>New skills</strong>${lines(sim.gainedSkills)}`,'success'):''}
       ${spiritWarning(sim.after)}
-      ${compareStats(sim.before,sim.after)}
+      ${sim.comparable===false||sim.before?.mainSkill!==sim.after?.mainSkill?notice('This change breaks the selected skill comparison. Review skill grants before swapping.','warn'):''}
+      ${compareStats(sim.before,sim.after,sim.comparable!==false)}
       <h3>Calculation assumptions</h3>${lines(sim.assumptions,'No assumptions reported.')}
     `:''}
   </section>`
@@ -712,7 +782,7 @@ function lab(v) {
         ${button('simulate',label,'lab','primary','',blocked(s)||pending||d.simulating||!v.c.revision||!eligible||staleBuild(v))}
         ${button('discard','Discard experiment','undo','ghost','',pending||d.simulating)}
       </div>
-      ${hint(staleBuild(v)?'Build Lab needs a current, confirmed roster entry. Refresh all to check for updates.':netDown(s)?'Reconnect to request a simulation.':'The PC runs this calculation when available. Results are estimates.')}
+      ${hint(staleBuild(v)?'A current build is required. Refresh all to check for updates.':netDown(s)?'Reconnect to request a simulation.':'The PC runs this calculation when available. Results are estimates.')}
       <details data-keep="source"><summary>Build used</summary>${hint(html`${stamp(v.c.at)} · ${treeVersion(v.c)} · ${String(v.c.revision||'').slice(0,10)}`)}</details>
     </section>
     ${labResult(v)}`
@@ -721,11 +791,13 @@ function lab(v) {
 function roster(v) {
   const s=v.state,rows=list(s.roster)
   return html`<h2 id="dialog-title">Characters</h2>
-    ${hint(rows.length+' recorded · all leagues')}
+    ${hint(rows.length+' characters · PoB estimates for each selected skill')}
     <div class="roster-list">
       ${rows.map(row=>html`<button class="roster-entry" type="button" data-action="character" data-key="${row.id}" aria-pressed="${row.id===v.id}">
         ${characterLabel(row)}
         ${row.id===v.id?icon('check'):icon('next',16)}
+        ${row.summary?html`<span class="row-stamp roster-metric">${row.summary.skill} · ${struck(row.summary)} · ${formatStat('crit',row.summary.crit)} crit
+        ${row.summary.best?html`<small>${row.summary.best.name} · ${positive(row.summary.best.gain,' '+row.summary.best.metric)}</small>`:''}</span>`:''}
         <span class="row-stamp ${row.error||row.missing?'warn-text':''}">${row.missing?'Missing · ':row.error?'Check failed · ':''}Checked ${stamp(row.checkedAt)}</span>
       </button>`)}
     </div>
@@ -763,15 +835,15 @@ function status(v) {
 function help() {
   return html`<h2 id="dialog-title">Help &amp; privacy</h2>
     ${iconRow('Private on this device','Only the verified owner can open this ledger. The encrypted offline copy is available for up to seven days after online verification. Sign out to clear the local copy and unsaved drafts.','lock')}
-    ${iconRow('While the PC sleeps','Read the last confirmed builds and plans. Live requests wait for Exile Ledger on the PC. Refreshing your roster also needs signed-in PoB2.','refresh')}
+    ${iconRow('While the PC sleeps','Review the last confirmed builds and comparisons. Live requests wait for Exile Ledger on the PC. Refreshing your roster also needs signed-in PoB2.','refresh')}
     ${iconRow('Install on Android','In Chrome, open the menu and select Install app or Add to Home screen. Open Exile Ledger from its icon.','install')}
-    ${iconRow('Read-only access','Build Lab runs on copies. Your saved builds and game stay untouched.','shield')}`
+    ${iconRow('Read-only access','Compare runs on copies. Your saved builds and game stay untouched.','shield')}`
 }
 function account(v) {
   const s=v.state
   return html`<h2 id="dialog-title">Account & app</h2>
     ${button('modal','Sync details','refresh','link','status')}
-    ${iconRow('Private ledger','Your saved build is separate from every Lab experiment.','lock')}
+    ${iconRow('Private ledger','Comparisons use a copy. Your character and saved PoB builds stay untouched.','lock')}
     ${s.standalone?iconRow('Installed app','This window is running in standalone mode.','install'):iconRow('Install on Android','Open the browser menu and choose Install app or Add to Home screen.','install')}
     <dl class="rows">
       ${term('Offline launch',s.shellReady?'Ready':'Unconfirmed')}
@@ -793,7 +865,7 @@ function modal(v) {
     </div>
   </dialog>`
 }
-const sections={overview,equipment,skills,tree,sessions,plan:planPage,lab}
+const sections={overview,equipment,skills,tree,sessions,lab}
 function workspace(v) {
   const s=v.state,row=selectedItem(v)
   const stale=staleBuild(v)
@@ -804,7 +876,7 @@ function workspace(v) {
         ${top(v)}
         <main class="spread">
           ${messages(v)}
-          ${stale?notice(html`<strong>Older copy.</strong> Showing the last imported build from ${stamp(v.c.at)}. Build Lab is paused. ${button('retry','Reload','refresh','link','',!!s.busy)}`,'warn'):''}
+          ${stale?notice(html`<strong>Older copy.</strong> Showing the last imported build from ${stamp(v.c.at)}. Comparisons are paused. ${button('retry','Reload','refresh','link','',!!s.busy)}`,'warn'):''}
           ${v.c?sections[v.page](v):html`<section class="panel empty">
             ${icon('seal',54)}<h1 id="ledger-heading" tabindex="-1">${row?row.name:'Your roster'}</h1>
             ${hint(row?(s.busy?'Loading confirmed details…':'No confirmed build is available on this device.'):'No characters recorded yet. Refresh all to request the first import.')}
@@ -819,9 +891,9 @@ function workspace(v) {
     ${modal(v)}`
 }
 
-function blankDraft(p) {
+function blankDraft() {
   return {
-    plan:planCopy(p),savedPlan:canonicalPlan(p),newStep:'',query:'',filter:'all',limit:45,
+    query:'',filter:'all',limit:45,
     camera:{},kind:'item',item:'',gem:'',skill:0,slot:'',dismissed:''
   }
 }
@@ -848,11 +920,6 @@ function restoreFocus(root,focus) {
   if(focus.start!=null&&focus.end!=null&&el.setSelectionRange)el.setSelectionRange(focus.start,focus.end)
   el.scrollTop=focus.scroll||0
 }
-function resizePlanField(field) {
-  if(!field.matches('.planner textarea')||CSS.supports('field-sizing','content'))return
-  field.style.height='auto'
-  field.style.height=Math.min(420,field.scrollHeight+3)+'px'
-}
 function paint(v,reset=false) {
   const {root,state:s}=v
   const ready=s.phase==='ready'
@@ -868,7 +935,6 @@ function paint(v,reset=false) {
   root.querySelector('dialog[open]')?.close()
   root.innerHTML=output
   if(ready&&v.page==='equipment')filterGear(root,v.draft.gear)
-  root.querySelectorAll('.planner textarea').forEach(resizePlanField)
   for(const d of root.querySelectorAll('details[data-keep]'))if(opened.includes(d.dataset.keep))d.open=true
   for(const row of root.querySelectorAll('[data-scroll]')) {
     const pos=scrolls.get(row.dataset.scroll)
@@ -884,7 +950,9 @@ function paint(v,reset=false) {
   paintArt(root)
   const map=root.querySelector('[data-atlas]')
   if(map){
-    v.map=new Atlas(map,treeModel(v),v.draft.camera,v.draft.node,id=>pickNode(v,id,false))
+    const graph=treeModel(v),routes=list(analysisFor(v.c)?.paths)
+    graph.route=list(routes.find(x=>x.id===v.draft.node)?.route).map(p=>p.id)
+    v.map=new Atlas(map,graph,v.draft.camera,v.draft.node,id=>pickNode(v,id,false))
   }
   if(!sheet||focus?.op!=='modal')restoreFocus(root,focus)
   if(reset) {
@@ -896,7 +964,6 @@ function paint(v,reset=false) {
 function navigate(v,page,push=true) {
   if(!Object.hasOwn(sections,page))return
   if(push&&page!==v.page)history.pushState({...history.state,exilePage:page},'')
-  if(page==='plan')v.draft.quick=false
   v.page=page;v.modal=null;v.feedback='';v.showReceipt=false
   paint(v,true)
 }
@@ -922,19 +989,13 @@ function updateResultList(v) {
   v.lastOutput=null
 }
 function updateText(v,node) {
-  resizePlanField(node)
   const d=v.draft,value=node.value
   const field=node.getAttribute('data-input')
   if(field==='gear'){d.gear=value;filterGear(v.root,value)}
-  else if(field==='goal')d.plan.goal=value
-  else if(field==='step'&&d.plan.steps[node.dataset.key])d.plan.steps[node.dataset.key].text=value
-  else if(field==='new-step')d.newStep=value
   else if(field==='query'){
     d.query=value;d.limit=45
     updateResultList(v)
   }else if(field==='gem'||field==='item')d[field]=value
-  const status=v.root.querySelector('[data-plan-status]')
-  if(status)status.textContent=netDown(v.state)?'Drafts stay in memory. Reconnect to save.':'Unsaved changes'
   v.lastOutput=null
 }
 function changeSelection(v,node) {
@@ -949,47 +1010,12 @@ function changeSelection(v,node) {
   }
   paint(v)
 }
-function addStep(v) {
-  const d=v.draft
-  if(!d.newStep.trim())return v.root.querySelector('[data-input="new-step"]')?.focus()
-  if(d.plan.steps.length>=12)return report(v,'Remove a step to make room.')
-  d.plan.steps.push({text:d.newStep.trim(),done:false})
-  d.newStep='';paint(v)
-  v.root.querySelector('[data-input="new-step"]')?.focus()
-}
-async function savePlan(v) {
-  const d=v.draft
-  if(d.saving||blocked(v.state))return
-  if(d.newStep.trim())addStep(v)
-  if(!d.planConflict&&!suggestedPlan(v)&&d.savedPlan===canonicalPlan(d.plan))return report(v,planPending(v)?'Waiting for the PC to confirm the plan.':'No unsaved changes.',false)
-  const copy=planCopy(d.plan)
-  copy.goal=copy.goal.trim()
-  for(const step of copy.steps)step.text=step.text.trim()
-  if(copy.steps.some(t=>!t.text))return report(v,'Fill in or remove the empty step.')
-  if(copy.steps.length>12||d.newStep.trim())return report(v,'The plan has room for 12 steps.')
-  d.saving=true;v.feedback='';paint(v)
-  try {
-    const response=await v.actions.savePlan(copy)
-    if(v.draft!==d||v.state.phase!=='ready')return
-    if(response!==false&&!v.state.error){
-      const confirmed=canonicalPlan(v.state.plans?.[v.id])
-      if(confirmed===canonicalPlan(copy)){
-        d.savedPlan=confirmed;d.planConflict=false
-        v.waitingPlan=planPending(v)?confirmed:''
-        report(v,planPending(v)?planQueuedMessage:'Run plan saved.',false)
-      }else report(v,'Plan submitted. Waiting for confirmation.',false)
-    }
-  } finally {
-    d.saving=false
-    if(v.draft===d)paint(v)
-  }
-}
 async function copyPrompt(v,kind) {
   const c=v.c, d=v.draft
   const context='Use PTI Apps. Get my connected uid from pti_health, then firestore_get_document users/{uid}/trackerData/workspace/exileLedger/v1 for the companion index and commands. '
   const text=context+(kind==='refresh'
     ?'Request one Refresh all for every league using guide.tools.changes and guide.tools.refresh. Reuse any pending roster request. Report confirmed or queued status and last success in IST. Do not poll.'
-    :'Review my latest confirmed '+[c.name,c.class,c.league].join(', ')+' build and session changes. Recommend the next run and ask before saving a plan.')
+    :'Review my latest confirmed '+[c.name,c.class,c.league].join(', ')+' build and session changes. Read characters/{id}.analysis. Explain power sources, bottlenecks, biggest tested single-hit gain, what to buy or craft and what changed. Separate boss estimates, market age, resource tradeoffs and unverified assumptions.')
   d.prompt=''
   try {
     await navigator.clipboard.writeText(text)
@@ -1065,13 +1091,6 @@ async function route(v,el) {
       if(key===v.id)return
       return v.actions.select(key)
     case 'history':d.before=d.after='';return navigate(v,'sessions')
-    case 'quick-step':{
-      if(!d.plan.steps[i]||d.saving||blocked(s)||planPending(v))return
-      if(d.planConflict||d.newStep||!d.quick&&canonicalPlan(d.plan)!==d.savedPlan)return navigate(v,'plan')
-      d.plan.steps[i].done=!d.plan.steps[i].done
-      if(suggestedPlan(v)){d.quick=true;paint(v);return}
-      return savePlan(v)
-    }
     case 'page':return navigate(v,key)
     case 'zoom':
       if(key==='fit'||key==='all')v.map?.reset(key==='all')
@@ -1088,30 +1107,8 @@ async function route(v,el) {
       paint(v);v.root.querySelector('#compare')?.scrollIntoView({block:'start'});return
     }
     case 'flip': [d.before,d.after]=[d.after,d.before];paint(v);return
-    case 'add-rec': {
-      const title=list(s.recommendations)[i]?.title
-      if(!title||d.plan.steps.length>=12)return
-      d.plan.steps.push({text:title.slice(0,240),done:false});paint(v)
-      v.root.querySelector('[data-plan-status]')?.scrollIntoView({block:'nearest'});return
-    }
-    case 'earlier':case 'later': {
-      const target=i+(action==='earlier'?-1:1),steps=d.plan.steps
-      if(!steps[target]||!steps[i])return
-      ;[steps[target],steps[i]]=[steps[i],steps[target]]
-      paint(v)
-      v.root.querySelector('[data-input="step"][data-key="'+target+'"]')?.focus()
-      return
-    }
-    case 'toggle': d.plan.steps[i].done=!d.plan.steps[i].done;paint(v);return
-    case 'remove-step':d.plan.steps.splice(i,1);paint(v);return
-    case 'add-step':return addStep(v)
-    case 'reset-plan': {
-      const p=s.plans?.[v.id]
-      Object.assign(d,{plan:planCopy(p),newStep:'',savedPlan:canonicalPlan(p),planConflict:false})
-      v.force=true;paint(v);return
-    }
     case 'copy':return copyPrompt(v,key)
-    case 'save-plan':return savePlan(v)
+    case 'route':d.node=i;d.camera.focus=i;return navigate(v,'tree')
     case 'try-item':d.slot=v.c.items[i].slot;d.kind='item';navigate(v,'lab');return
     case 'try-skill':d.skill=i;d.kind='skill';navigate(v,'lab');return
     case 'try-passive':d.node=i;d.camera.focus=i;d.kind='passive';navigate(v,'lab');return
@@ -1123,8 +1120,35 @@ async function route(v,el) {
     case 'simulate':return simulate(v)
   }
 }
+function inferSlot(text,c){
+  const kind=text.match(/^Item Class:\s*([^\r\n]+)/im)?.[1]||''
+  const known=c.items.find(i=>i.base&&text.split(/\r?\n/).slice(0,5).includes(i.base))
+  if(known&&!/Swap|Ring|Jewel|Flask|Charm/.test(known.slot))return known.slot
+  return [/^Helmets?$/i,/^Body Armours?$/i,/^Gloves$/i,/^Boots$/i,/^Amulets?$/i,/^Belts?$/i,
+    /shields?|quivers?|foc(i|us)|buckler/i,/maces?|quarterstaves|staves|staff|wand|spear|crossbow|bow|sword|axe|flail|dagger|talisman|sceptre/i]
+    .map((re,i)=>re.test(kind)?['Helmet','Body Armour','Gloves','Boots','Amulet','Belt','Weapon 2','Weapon 1'][i]:null).find(Boolean)
+}
+// Respond exclusively to the owner's actual Paste action in this app.
+function pasteItem(v,e){
+  if(!e.isTrusted||v.modal||!v.c||!['overview','equipment','lab'].includes(v.page)||v.state.phase!=='ready')return
+  const field=e.target.closest('textarea,input,select,[contenteditable]')
+  if(field&&field.dataset.input!=='item')return
+  const value=e.clipboardData?.getData('text/plain')?.trim()
+  if(!value||!/^Rarity:\s*(?:Normal|Magic|Rare|Unique|Relic)\s*$/im.test(value)||value.length>12000)return
+  e.preventDefault()
+  const item=value.split(/\r?\n/).filter(s=>!/^Unique ID:/i.test(s)).join('\n')
+  const guessed=inferSlot(item,v.c)
+  const d=v.draft
+  d.kind='item';d.item=item
+  if(guessed&&!field)d.slot=guessed
+  else if(!d.slot&&guessed)d.slot=guessed
+  navigate(v,'lab')
+  if(!field&&guessed&&!pendingLab(v.state)&&!blocked(v.state)&&!staleBuild(v))void simulate(v).catch(()=>report(v,'Could not submit this item. Try Compare again.'))
+  else v.root.querySelector('[data-input="slot"]')?.focus()
+}
 function init(root) {
   const v={root,state:{},page:'overview',drafts:new Map()}
+  document.addEventListener('paste',e=>pasteItem(v,e))
   root.addEventListener('click',e=>{
     const el=e.target.closest('[data-action]')
     if(!el||el.disabled)return
@@ -1139,7 +1163,6 @@ function init(root) {
     }
   })
   root.addEventListener('change',e=>{if(e.target.matches('select[data-input]'))changeSelection(v,e.target)})
-  root.addEventListener('submit',e=>{if(e.target.matches('[data-add-step]')){e.preventDefault();addStep(v)}})
   window.addEventListener('popstate',e=>{
     if(v.state.phase!=='ready')return
     if(v.modal)closeSheet(v)
@@ -1154,28 +1177,17 @@ export function render(root,state,actions) {
   v.state=state;v.actions=actions
   if(state.phase!=='ready'){
     const helpOpen=v.modal==='help'
-    Object.assign(v,{id:null,page:'overview',modal:helpOpen?'help':null,draft:null,c:null,graph:null,graphSource:null,graphKey:null,feedback:'',beforeModal:helpOpen?v.beforeModal:null,waitingPlan:'',showReceipt:false,wasRunning:false})
+    Object.assign(v,{id:null,page:'overview',modal:helpOpen?'help':null,draft:null,c:null,graph:null,graphSource:null,graphKey:null,feedback:'',beforeModal:helpOpen?v.beforeModal:null,showReceipt:false,wasRunning:false})
     v.drafts.clear()
     paint(v,!!prior);return
   }
   v.id=state.selected||list(state.roster)[0]?.id||''
   v.c=state.character?.id===v.id?state.character:null
-  if(prior!==v.id){v.modal=null;v.feedback='';v.beforeModal=null;v.waitingPlan=''}
+  if(prior!==v.id){v.modal=null;v.feedback='';v.beforeModal=null}
   if(state.refresh?.state!=='complete')v.showReceipt=false
   else if(v.wasRunning)v.showReceipt=true
   v.wasRunning=running(state)
-  const current=state.plans?.[v.id]
-  if(!v.drafts.has(v.id))v.drafts.set(v.id,blankDraft(current))
-  const d=v.draft=v.drafts.get(v.id)
-  const remote=canonicalPlan(current)
-  if(remote!==d.savedPlan){
-    if(d.savedPlan===canonicalPlan(d.plan)||remote===canonicalPlan(d.plan)){
-      d.quick=false;d.savedPlan=remote;d.plan=planCopy(current);d.planConflict=false
-    }else if(!d.saving)d.planConflict=true
-  }
-  if(v.waitingPlan&&!planPending(v)){
-    if(v.feedback===planQueuedMessage)v.feedback=remote===v.waitingPlan&&!d.planConflict&&!state.error?'Run plan saved.':''
-    v.waitingPlan=''
-  }
+  if(!v.drafts.has(v.id))v.drafts.set(v.id,blankDraft())
+  v.draft=v.drafts.get(v.id)
   paint(v,prior!==v.id)
 }

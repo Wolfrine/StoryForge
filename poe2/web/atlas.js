@@ -207,12 +207,24 @@ export class Atlas {
         }
         c.stroke()
       }
+      const route=(g.route||[]).map(id=>g.byId.get(id)).filter(n=>n?.plotted)
+      const approach=route[0]&&[...route[0].links].map(id=>g.byId.get(id)).find(n=>n?.allocated&&n.plotted)
+      if(approach)route.unshift(approach)
+      if(route.length>1){
+        c.save();c.beginPath();c.lineWidth=3;c.strokeStyle='#81dfcb'
+        c.moveTo(route[0].px,route[0].py)
+        for(let j=1;j<route.length;j++){
+          if(route[j-1].links.has(route[j].id))c.lineTo(route[j].px,route[j].py)
+          else c.moveTo(route[j].px,route[j].py)
+        }
+        c.stroke();c.restore()
+      }
       const candidates=[]
       for(const n of visible) {
         const chosen=n.id===this.selected
         const r=Math.max(n.allocated?2.65:1,radius(n)*ratio), x=n.px, y=n.py
         if(chosen||n.allocated||r>6)candidates.push(n)
-        c.fillStyle=n.allocated?'#f1c87e':n.adjacent?'#4c3e2a':'#171e2b'
+        c.fillStyle=n.allocated?'#f1c87e':route.includes(n)?'#81dfcb':n.adjacent?'#4c3e2a':'#171e2b'
         c.strokeStyle=chosen?'#9affeb':n.allocated?'#ffe7b9':n.adjacent?'#efc276':'#717d90'
         c.lineWidth=chosen?2:n.allocated?1.6:1
         c.beginPath()

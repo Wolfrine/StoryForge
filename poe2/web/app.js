@@ -100,10 +100,11 @@ function monitor(id){
   pendingListeners.set(id,stop)
 }
 async function loadTask(task,epoch){
-  const label=task.section+'/'+task.key
+  const label=task.section+'/'+task.key+'/'+(task.stamp||'')
   if(buildsLoading.has(label))return buildsLoading.get(label)
   const promise=channel.get(uid,task.path).then(data=>{
     if(epoch!==readEpoch)return
+    if(task.section==='builds'&&cache.builds[task.key]?.analysis?.at>(data?.analysis?.at||0))return
     receive(cache,task,data)
     if(task.section==='trees'||task.key===cache.selected||task.key.startsWith(cache.selected+'/'))paint()
     later()

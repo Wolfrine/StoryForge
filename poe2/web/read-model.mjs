@@ -45,7 +45,10 @@ export function needed(cache){
   const revisions=[...new Set([revision,...eventRows(cache,id).map(e=>e.result.revision)])].slice(0,16)
   for(const rev of revisions){
     const key=cacheKey(id,rev)
-    if(!cache.builds[key])tasks.push({section:'builds',key,path:'characters/'+id+(rev===revision?'':'/versions/'+rev)})
+    const saved=cache.builds[key]?.analysis
+    const update=rev===revision&&row.analysisRevision===revision&&row.analysisAt&&
+      (saved?.at!==row.analysisAt||saved?.market?.at!==row.priceAt||saved?.market?.stale!==row.priceStale)
+    if(!cache.builds[key]||update)tasks.push({section:'builds',key,stamp:update?row.analysisAt+'-'+row.priceAt:'',path:'characters/'+id+(rev===revision?'':'/versions/'+rev)})
   }
   if(index.labAt?.[id]&&(!cache.results[id]||index.labAt[id]>cache.results[id].at))
     tasks.push({section:'results',key:id,path:'simulations/'+id})
