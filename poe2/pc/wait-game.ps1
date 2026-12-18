@@ -20,3 +20,5 @@ while ($true) {
 if ($started) {
     [Console]::Out.WriteLine("STOP $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())")
 }
+# An empty output is a broken probe, never evidence of an idle machine.
+[Console]::Out.WriteLine("IDLE")

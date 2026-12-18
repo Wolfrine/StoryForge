@@ -31,7 +31,8 @@ export class Ledger {
     return current
   }
   async commit(docs=[],pwaOnly=[]){
-    this.index.pc={state:'online',at:stamp(),watcher:this.watcher||'unknown'}
+    this.index.pc={state:'online',at:stamp(),watcher:this.watcher||'unknown',
+      ...(this.watcherError?{watcherError:this.watcherError}:{}),...(this.playStartedAt?{playStartedAt:this.playStartedAt}:{})}
     const index=pack(this.index)
     // Write a journal before the current pointer, so an interrupted upload is replayable.
     save(activity,{index,docs,pwaOnly})
