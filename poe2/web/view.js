@@ -13,7 +13,7 @@ function markup(value) {
   return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 }
 const icon=(name,size=20)=>html`<canvas data-icon="${name}" width="${size}" height="${size}" class="mark m${size}" aria-hidden="true"></canvas>`
-const plate=()=>html`<canvas data-plate width="1600" height="1280" class="plate" aria-hidden="true"></canvas>`
+
 const list=x=>Array.isArray(x)?x:[]
 const selected=flag=>flag?html` selected`:''
 const disabled=flag=>flag?html` disabled`:''
@@ -59,8 +59,8 @@ const treeVersion=c=>c.treeVersion?'Tree '+String(c.treeVersion).replaceAll('_',
 const planPending=v=>!!v.state.plans?.[v.id]?.pending
 const planQueuedMessage='Plan queued. Waiting for the PC to confirm.'
 const suggestedPlan=v=>!!v.state.plans?.[v.id]?.suggested
-const pendingTag=v=>planPending(v)?html`<span class="pending-sync">Pending sync</span>`:suggestedPlan(v)?html`<span class="pending-sync suggestion">Suggested plan</span>`:''
-const headings={overview:'Overview',equipment:'Equipment',skills:'Skills',tree:'Passive tree',sessions:'Sessions',plan:'Next run',lab:'Build Lab'}
+const pendingTag=v=>planPending(v)?html`<span class="pending-sync">Pending sync</span>`:suggestedPlan(v)?html`<span class="pending-sync suggestion">Suggested</span>`:''
+const headings={overview:'Overview',equipment:'Gear',skills:'Skills',tree:'Passive tree',sessions:'History',plan:'Next run',lab:'Build Lab'}
 const buildPages=['equipment','skills','tree']
 const views=new WeakMap()
 const selectedItem=(v,id=v.id)=>list(v.state.roster).find(row=>row.id===id)
@@ -101,7 +101,7 @@ function accountTools(s) {
 function cover(v) {
   const s=v.state, loading=s.phase==='loading',failed=s.phase==='error'
   return html`<main class="cover">
-    <div class="cover-sky">${plate()}</div>
+    <div class="cover-sky" aria-hidden="true"></div>
     <div class="cover-content">
       <div class="cover-brand">${icon('seal',54)}<span class="imprint">Lumio Forge</span></div>
       <div class="inscription">
@@ -131,58 +131,54 @@ function navItem(v,key,label=headings[key],group=false) {
   return html`<button type="button" data-action="page" data-key="${key}" class="nav-entry"${current?html` aria-current="page"`:''}>${icon(key,22)}<span>${label}</span></button>`
 }
 
+function portrait(c){
+  const type=String(c.class)+' '+String(c.baseClass)
+  const name=/stormweaver/i.test(type)?'ice':/sorceress/i.test(type)?'fire':/warrior/i.test(type)?'iron':/monk/i.test(type)?'monk':/druid/i.test(type)?'wild':'exile'
+  return html`<span class="portrait face-${name}" aria-hidden="true"></span>`
+}
+function party(v,small=false){
+  const rows=list(v.state.roster)
+  return html`<div class="party" role="group" aria-label="Characters" data-scroll="party-${small}">
+    ${rows.map(c=>html`<button type="button" data-action="character" data-key="${c.id}" aria-label="${c.name}, ${qualify(c)}" title="${qualify(c)}" aria-pressed="${v.id===c.id}">
+      ${portrait(c)}<span><strong>${c.name}</strong><small>${profile(c)}</small></span>
+      ${c.error||c.missing?icon('warning',16):''}
+    </button>`)}
+  </div>`
+}
 function sidebar(v) {
   const s=v.state
-  return html`<div class="rail">
+  return html`<aside class="rail">
     <button class="wordmark" data-action="page" data-key="overview">${brand()}</button>
-    <nav aria-label="Ledger">
-      ${navItem(v,'overview')}
-      <p class="kicker">Build</p>
-      ${buildPages.map(key=>navItem(v,key))}
-      <p class="kicker">Expeditions</p>
-      ${navItem(v,'sessions')}${navItem(v,'plan')}${navItem(v,'lab')}
-    </nav>
+    <button class="party-label kicker" data-action="modal" data-key="roster">Characters · ${list(s.roster).length} ${icon('next',16)}</button>
+    ${party(v)}
     <div class="rail-foot">
       <button type="button" class="rail-status" data-action="modal" data-key="status">
-        <span class="status-dot ${statusColor(s)}"></span>
-        <span>${netDown(s)?'Offline copy':statusText(s)}</span>${icon('next',16)}
+        <span class="status-dot ${statusColor(s)}"></span><span>${netDown(s)?'Offline copy':running(s)?statusText(s):'Last checked'}<small>${stamp(selectedItem(v)?.checkedAt||s.refresh?.lastSuccessAt)}</small></span>
       </button>
       ${button('modal','Account & app','person','ghost','account')}
     </div>
-  </div>`
+  </aside>`
 }
-
 function mobileNav(v) {
   return html`<nav class="dock" aria-label="Ledger">
     ${navItem(v,'overview','Home')}${navItem(v,buildPages.includes(v.page)?v.page:'equipment','Build',true)}
-    ${navItem(v,'sessions','Sessions')}${navItem(v,'plan','Plan')}${navItem(v,'lab','Lab')}
+    ${navItem(v,'sessions','History')}${navItem(v,'plan','Plan')}${navItem(v,'lab','Lab')}
   </nav>`
 }
 
 function top(v) {
-  const s=v.state,row=selectedItem(v)
-  const statusLabel=netDown(s)?'Offline':({complete:'Checked',pending:'Queued',running:'Checking',error:'Failed',partial:'Partial'})[s.refresh?.state]||'Sync'
+  const s=v.state
   return html`<header class="mast">
-    <div class="mobile-brand">${brand()}<div class="actions">
-      <button class="status-button" data-action="modal" data-key="status" aria-label="${statusLabel} · Refresh status and last successful check"><span class="status-dot ${statusColor(s)}"></span>${statusLabel}</button>
-      ${square('modal','Account and app','more','account')}
-    </div></div>
+    <div class="mobile-brand"><button data-action="page" data-key="overview">${brand()}</button>
+      <div class="actions">${refreshButton(s,'link')}${square('modal','Account and app','more','account')}</div>
+    </div>
+    <div class="pocket">${party(v,true)}</div>
     <div class="mast-row">
-      <button type="button" data-action="modal" data-key="roster" class="switcher" aria-label="${row?'Switch character, current '+row.name+', '+qualify(row):'Open roster'}" aria-haspopup="dialog">
-        ${row?characterLabel(row):html`${icon('person')}<span>Choose a character</span>`}${icon('down',16)}
-      </button>
-      <div class="mast-state">
-        <button type="button" data-action="modal" data-key="status" class="check-stamp">
-          <span>${netDown(s)?'Reading offline':running(s)?statusText(s):'Last checked'}</span>
-          <strong>${stamp(row?row.checkedAt:s.refresh?.lastSuccessAt)}</strong>
-        </button>
-        ${refreshButton(s,'outline')}
-      </div>
-      <div class="mast-compact">${square('refresh','Refresh all characters','refresh','',blocked(s)||running(s))}</div>
+      <nav class="chapters" aria-label="Ledger">${[['overview','Overview'],['equipment','Gear'],['skills','Skills'],['tree','Passives'],['sessions','History'],['plan','Next run'],['lab','Build Lab']].map(([key,label])=>navItem(v,key,label))}</nav>
+      ${refreshButton(s,'outline')}
     </div>
   </header>`
 }
-
 function messages(v) {
   const s=v.state,row=selectedItem(v),r=s.refresh
   return html`<section class="alerts" aria-label="Ledger updates">
@@ -202,54 +198,43 @@ function messages(v) {
 }
 
 function summary(v) {
-  const c=v.c,row=selectedItem(v)||c,stats=c.stats||{}
-  const main=stats.mainSkill||'No main skill'
-  return html`<section class="hero">
-    <div class="horizon">${plate()}</div>
-    <div class="hero-copy"><p class="kicker">${profile(c)}</p>
-      <h1 id="ledger-heading" tabindex="-1">${c.name}</h1>
-      <p class="league">${c.league}</p>
-      <div class="hero-focus">${icon('skills',22)} <span>${main}</span> ${finite(stats.dps)?html`<strong>${number(stats.dps)} DPS</strong>`:''}</div>
-      <div class="hero-check">${button('modal',html`Last check · ${stamp(row?.checkedAt||c.checkedAt)}`,'sessions','link','status')}</div>
+  const c=v.c,d=c.stats||{}
+  return html`<section class="profile">
+    <div class="vista"><p class="kicker">${profile(c)}</p>
+    <h1 id="ledger-heading" tabindex="-1">${c.name}</h1><p>${c.league}</p></div>
+    <div class="numbers">
+      <button data-action="page" data-key="skills"><span>${d.mainSkill||'Main skill'}</span><strong>${number(d.dps)} <small>DPS</small></strong></button>
+      <dl class="vitals">${['life','mana','es'].map(k=>statsRow(d,k))}</dl>
     </div>
   </section>`
 }
-
 function statsRow(stats,k) {
   return html`<div class="stat stat-${k}"><dt>${statsInfo[k][0]}</dt><dd class="${k==='freeSpirit'&&stats?.[k]<0?'loss':''}">${formatStat(k,stats?.[k])}</dd></div>`
 }
 const spiritWarning=stats=>finite(stats?.freeSpirit)&&stats.freeSpirit<0?notice('Reservations exceed available Spirit by '+number(-stats.freeSpirit)+'. Check active reservations in PoB before relying on these estimates.','warn'):''
-function statDetails(c) {
-  const keys=['fire','cold','lightning','chaos'], d=c.stats||{}
-  return html`<section class="panel defence">
-    ${rule('Path of Building','Defences',icon('shield',24))}
-    <dl class="vitals">${['life','mana','es'].map(k=>statsRow(d,k))}</dl>
-    <dl class="rows stat-rows">
-      ${['spirit','freeSpirit','armour','evasion','block','effectiveHP'].filter(k=>finite(d[k])||['armour','evasion','block'].includes(k)).map(k=>statsRow(d,k))}
-    </dl>
-    ${spiritWarning(d)}
-    <h3>Resistances</h3>
-    <dl class="resists">${keys.map(k=>html`<div class="resist r-${k}">
+function defences(c) {
+  const d=c.stats||{}
+  return html`<section class="panel guard">
+    ${rule('','Resistances',icon('shield',22))}
+    <dl class="resists">${['fire','cold','lightning','chaos'].map(k=>html`<div class="resist r-${k}">
       <dt>${statsInfo[k][0]}</dt><dd class="${Number(d[k])<0?'loss':''}">${formatStat(k,d[k])}</dd>
       <dd class="track" aria-hidden="true"><progress value="${finite(d[k])?Math.max(0,Number(d[k])):0}" max="100"></progress></dd>
     </div>`)}</dl>
-    ${list(c.quests).length?html`<details data-keep="quests"><summary>Quest rewards · ${c.quests.length}</summary>${lines(c.quests)}</details>`:''}
+    ${button('page','Inspect gear','arrow','link','equipment')}
   </section>`
 }
-
+function fullStats(c){
+  const d=c.stats||{}
+  const group=(name,keys)=>html`<div><h3>${name}</h3><dl class="rows stat-rows">${keys.filter(k=>finite(d[k])).map(k=>statsRow(d,k))}</dl></div>`
+  return html`<details data-keep="stats" class="breakdown"><summary>All stats &amp; PoB calculations</summary>
+    <div class="stat-pair">${group('Defences',['spirit','freeSpirit','armour','evasion','block','effectiveHP'])}
+      ${group(d.mainSkill||'Damage',['dps','crit','speed','hit','hitChance','dot'])}</div>
+    ${list(c.quests).length?html`<h3>Quest rewards</h3>${lines(c.quests)}`:''}
+    <h3>Calculation assumptions</h3>${lines(c.assumptions,'Damage is a PoB estimate.')}
+  </details>`
+}
 function lines(values,empty,cls='lines') {
   return list(values).length?html`<ul class="${cls}">${values.map(t=>html`<li>${t}</li>`)}</ul>`:empty?hint(empty):''
-}
-function damage(c) {
-  const stats=c.stats||{}
-  return html`<section class="panel offence">
-    ${rule('Main skill',stats.mainSkill||'Damage',icon('blade',24))}
-    <dl class="vitals">${['dps','crit','speed'].map(k=>statsRow(stats,k))}</dl>
-    <dl class="rows stat-rows">${['hit','hitChance','dot'].filter(k=>finite(stats[k])).map(k=>statsRow(stats,k))}</dl>
-    <h3>Calculation assumptions</h3>
-    ${lines(c.assumptions,'No assumptions supplied. Damage is a PoB estimate.')}
-    ${list(c.warnings).length?notice(lines(c.warnings),'warn'):''}
-  </section>`
 }
 
 const readTime=s=>Math.max(Number(s.at)||0,Number(s.checkedAt)||0)
@@ -266,7 +251,7 @@ function historyOf(v) {
 const slotItem=item=>item?.name||item?.base||'Empty'
 const skillTitle=g=>g?.name||'Unnamed skill'
 const skillLevel=g=>finite(g?.level)?'Lv. '+g.level:''
-const quality=g=>finite(g?.quality)?number(g.quality)+'% quality':''
+const quality=g=>finite(g?.quality)&&Number(g.quality)!==0?number(g.quality)+'% quality':''
 const weaponSet=n=>Number(n)>0?'Weapon set '+n:''
 const choiceSet=n=>!present(n?.set)?'':weaponSet(n.set)||'Shared'
 const gemTraits=g=>[g.slot,weaponSet(g.weaponSet),quality(g),g.triggered?'Triggered':'',g.enabled===false?'Disabled':''].filter(Boolean).join(' · ')
@@ -318,57 +303,67 @@ function smallDelta(a,b,d=changes(a,b)) {
     d.quests?'Quest rewards changed':''
   ].filter(Boolean).join(' · ')||(sameRevision?xp===0?'Same build revision and XP':'Same build revision':'Build revision changed · review details')
 }
+const differs=(a,b)=>a.revision!==b.revision||a.experience!==b.experience||a.level!==b.level
+function lastChange(snaps){
+  return snaps.findIndex((s,i)=>snaps[i+1]&&differs(s,snaps[i+1]))
+}
 function sessionPeek(v) {
-  const [last,before]=historyOf(v)
-  return html`<section class="panel log-peek">
-    ${rule('Latest check',source(last),icon('sessions',24))}
-    ${hint(html`${stamp(readTime(last))} ${duration(last)?' · '+duration(last):''}`)}
-    ${before?html`<p class="delta-head">${smallDelta(before,last)}</p>
-      <dl class="rows">${['life','es','dps'].filter(k=>finite(before.stats?.[k])&&finite(last.stats?.[k])).map(k=>term(statsInfo[k][0]+' change',delta(k,before.stats[k],last.stats[k])))}</dl>`:
-      hint('This is your starting point. A second snapshot unlocks comparisons.')}
-    ${button('page','Review sessions','arrow','link','sessions')}
-  </section>`
+  const snaps=historyOf(v),i=lastChange(snaps)
+  return html`<button class="recap" data-action="history">
+    ${icon('sessions',22)}<span>${i<0?snaps.length>1?'No changes across '+snaps.length+' checks':'First snapshot saved':html`<strong>Last change · ${stamp(readTime(snaps[i]))}</strong> ${smallDelta(snaps[i+1],snaps[i])}`}</span>
+    <b>History</b>${icon('next',16)}
+  </button>`
 }
-
+// Offer a direct comparison only when a step names exactly one equipped item.
+function stepText(v,text){
+  if(!text)return 'Untitled step'
+  const matches=list(v.c.items).flatMap((item,index)=>{
+    const name=slotItem(item)
+    const start=text.toLowerCase().indexOf(name.toLowerCase())
+    return start>=0&&name.length>4&&canReplaceItem(item)?[{index,name,start}]:[]
+  })
+  if(matches.length!==1)return text
+  const {index,name,start}=matches[0]
+  return html`${text.slice(0,start)}<button class="jump" title="Compare in Build Lab" data-action="try-item" data-key="${index}">${text.slice(start,start+name.length)}</button>${text.slice(start+name.length)}`
+}
 function priority(v) {
-  const p=planCopy(v.state.plans?.[v.id]),todo=p.steps.find(t=>!t.done), rec=list(v.state.recommendations)[0]
-  const full=todo?.text||p.goal||rec?.title
-  const body=full?.length>93?(full.match(/^.{20,91}?[.!?](?=\s)/u)?.[0]||full.slice(0,90).replace(/\s+\S*$/u,'')+'…'):full
-  return html`<section class="priority">
-    <div><p class="kicker">${todo?'First priority':p.goal?'Current goal':rec?'Suggested next run':'Next run'} ${pendingTag(v)}</p>
-      <h2>${body||'Choose your next goal'}</h2>
-      ${todo&&p.goal?hint(p.goal):!p.goal&&!todo&&rec?hint(rec.detail):''}
-      ${p.steps.length?html`<div class="completion"><progress value="${p.steps.filter(t=>t.done).length}" max="${p.steps.length}"></progress><span>${p.steps.filter(t=>t.done).length} / ${p.steps.length} done</span></div>`:''}
+  const d=v.draft,p=d.plan,steps=p.steps,done=steps.filter(t=>t.done).length
+  const first=steps.findIndex(t=>!t.done),rec=list(v.state.recommendations)[0]
+  const dirty=canonicalPlan(p)!==d.savedPlan||!!d.newStep||d.planConflict
+  const step=(t,i)=>html`<li class="${t.done?'finished':''}">
+    <button type="button" aria-label="${t.done?'Reopen':'Complete'} step ${i+1}" aria-pressed="${t.done}" data-action="quick-step" data-key="${i}"${disabled(blocked(v.state)||d.saving||planPending(v))}>${t.done?icon('check',16):i+1}</button>
+    <span>${stepText(v,t.text)}</span></li>`
+  return html`<section class="panel mission">
+    <div class="rowhead"><p class="kicker">Next run ${dirty?' · Draft':pendingTag(v)}</p>${button('page',steps.length||p.goal?'Edit plan':'Plan run','arrow','link','plan')}</div>
+    <h2>${p.goal||(steps.length?first<0?'All steps complete':'Your priorities':rec?.title||'Choose a goal')}</h2>
+    ${!steps.length&&!p.goal&&rec?hint(rec.detail):''}
+    ${first>=0?html`<ol class="checklist">${step(steps[first],first)}</ol>`:''}
+    <div class="mission-actions">
+    ${steps.length>1||done?html`<details data-keep="other-steps"><summary>${done} / ${steps.length} done</summary>
+      <ol class="checklist">${steps.map((t,i)=>i===first?'':step(t,i))}</ol></details>`:''}
+    ${dirty&&!d.quick?button('page','Review unsaved edits','plan','link','plan'):suggestedPlan(v)?button('save-plan','Save plan','check','outline','',blocked(v.state)||d.saving||planPending(v)):''}
     </div>
-    ${button('page',todo||p.goal?'Open plan':'Plan next run','arrow','primary','plan')}
   </section>`
 }
-
 function overview(v) {
   const c=v.c
   return html`${summary(v)}
-    <div class="overview-grid">
-      ${priority(v)}
-      ${sessionPeek(v)}
-      ${statDetails(c)}
-      ${damage(c)}
-      <section class="panel browse">
-        ${rule('Current loadout','Explore build')}
-        ${[['equipment',list(c.items).length+' items'],['skills',list(c.skills).length+' skills'],['tree',list(c.passives).length+' nodes']].map(([p,d])=>html`<button class="browse-row" data-action="page" data-key="${p}">${icon(p,22)}<strong>${headings[p]}</strong><span>${d}</span>${icon('next',16)}</button>`)}
-      </section>
-    </div>`
+    <button class="phone-time" data-action="modal" data-key="status"><span class="status-dot ${statusColor(v.state)}"></span>Checked ${stamp(selectedItem(v)?.checkedAt||c.checkedAt)} ${icon('next',16)}</button>
+    <div class="focus-grid">${priority(v)}${defences(c)}</div>
+    ${sessionPeek(v)}${spiritWarning(c.stats)}
+    ${list(c.warnings).length?notice(lines(c.warnings),'warn'):''}
+    ${fullStats(c)}`
 }
-
 function titleBlock(v,subtitle) {
   return html`<div class="page-title">
-    <div><p class="kicker">${v.c.name} · ${v.c.class}</p><h1 id="ledger-heading" tabindex="-1">${headings[v.page]}</h1>
+    <div><p class="kicker">${v.c.name} · ${profile(v.c)}</p><h1 id="ledger-heading" tabindex="-1">${headings[v.page]}</h1>
       ${subtitle?hint(subtitle):''}
-      <button type="button" class="inline-check" data-action="modal" data-key="status">Last check · ${stamp(selectedItem(v)?.checkedAt||v.c.checkedAt)}${icon('next',16)}</button>
+
     </div>${buildPages.includes(v.page)?html`<div class="tabs build-tabs" role="group" aria-label="Build sections">${buildPages.map(p=>navItem(v,p,p==='tree'?'Tree':headings[p]))}</div>`:''}
   </div>`
 }
 const rarity=i=>['normal','magic','rare','unique','relic','gem'].includes(String(i?.rarity).toLowerCase())?String(i.rarity).toLowerCase():'normal'
-const slotMark=slot=>/weapon|hand|staff|bow/i.test(slot)?'blade':/ring|amulet|jewel|charm/i.test(slot)?'skills':/flask/i.test(slot)?'lab':/shield|helm/i.test(slot)?'shield':'equipment'
+
 function itemInfo(item,compact=false) {
   if(!item)return hint('Empty slot')
   const mods=list(item.mods)
@@ -386,50 +381,50 @@ const canReplaceItem=item=>!!item?.slot&&!/^Jewel /i.test(item.slot)
 const canReplaceSkill=g=>!!g&&!g.source&&!g.granted
 function equipment(v) {
   const items=list(v.c.items),skills=list(v.c.skills)
-  return html`${titleBlock(v,[items.length+' equipped items',weaponSet(v.c.weaponSet)].filter(Boolean).join(' · '))}
-    ${items.length?html`<div class="inventory">
+  return html`${titleBlock(v,[items.length+' items',weaponSet(v.c.weaponSet)].filter(Boolean).join(' · '))}
+    ${items.length?html`<div class="armory">
+      <label class="find-gear">${icon('search')}<input type="search" aria-label="Search equipment" placeholder="Find a slot, item or modifier" data-input="gear" value="${v.draft.gear||''}"></label>
+      <p class="no-match hint" role="status">No matching gear. Try a slot or stat.</p>
       ${items.map((item,i)=>{
         const grants=skills.filter(g=>granted(g,item))
-        return html`<details class="item panel rarity-${rarity(item)}" data-keep="slot-${i}">
-          <summary><span class="insignia">${icon(slotMark(item.slot),24)}</span>
-            <span><span class="kicker">${item.slot}</span><strong class="item-name">${slotItem(item)}</strong>
-              <span class="small">${[item.base!==item.name?item.base:'',item.rarity].filter(Boolean).join(' · ')}</span>
-            </span>
-          </summary>
-          <div class="sheet-body">
-            ${itemTraits(item)?hint(itemTraits(item)):''}
-            ${lines(item.mods,item.text?'':'No modifiers recorded.','mods')}
-            ${grants.length?html`<h3>Grants</h3>${lines(grants.map(skillLine))}`:''}
-            ${item.text?html`<details${!list(item.mods).length?html` open`:''}><summary>Original item text</summary><pre class="item-text">${item.text}</pre></details>`:''}
-            ${canReplaceItem(item)?button('try-item','Try a replacement','lab','outline',i):hint('Socketed jewels are view-only.')}
-          </div>
-        </details>`
+        return html`<article class="piece item rarity-${rarity(item)}">
+          <div><p class="kicker">${item.slot}${item.active===false?' · Inactive':''}</p><strong class="item-name">${slotItem(item)}</strong>
+            <small>${[item.base!==item.name?item.base:'',item.rarity].filter(Boolean).join(' · ')}</small></div>
+          <div>${lines(item.mods,item.text?'':'No modifiers recorded.','mods')}
+            <details data-keep="slot-${i}"${!list(item.mods).length?html` open`:''}><summary>Item details</summary>
+              ${hint(itemTraits(item))}${grants.length?lines(grants.map(skillLine)):''}
+              ${item.text?html`<pre class="item-text">${item.text}</pre>`:''}</details></div>
+          ${canReplaceItem(item)?button('try-item','Compare','lab','outline',i):hint('View only')}
+        </article>`
       })}
-    </div>`:notice('No equipment has been recorded for this build.')}`
+    </div>`:notice('No equipment recorded.')}`
 }
-
+function filterGear(root,q){
+  const words=(q||'').toLowerCase().trim().split(/\s+/)
+  for(const row of root.querySelectorAll('.piece')){
+    const text=row.textContent.toLowerCase()
+    row.hidden=!words.every(word=>text.includes(word))
+  }
+}
 function supports(g) {
   return list(g.supports).length?html`<ul class="supports">${g.supports.map(t=>html`<li><span class="socket"></span><span>${skillTitle(t)}${gemTraits(t)?html`<small class="support-info ${t.triggered?'triggered':''}">${gemTraits(t)}</small>`:''}</span><small>${skillLevel(t)}</small></li>`)}</ul>`:
     hint('No linked supports')
 }
-function skills(v) {
+function skills(v){
   const groups=list(v.c.skills),main=v.c.stats?.mainSkill
-  const selectedSkill=g=>g.main??g.name===main
-  const n=v.c.verified?.skills, additional=groups.length-(n??groups.length)
-  return html`${titleBlock(v,n!=null?n+' imported skill groups · '+v.c.verified.links+' linked gems'+(additional>0?' · '+additional+' built-in PoB groups':''):'Active skills, granted skills and their linked supports.')}
-    ${groups.length?html`<div class="skill-grid">
-      ${groups.map((g,i)=>html`<section class="skill panel ${selectedSkill(g)?'main-skill':''}">
-        <div class="skill-top"><span class="insignia">${icon('skills',24)}</span>
-          <div><p class="kicker">${[selectedSkill(g)?'Main skill':'',g.granted?'Granted':g.source?'Built-in':'',skillLevel(g)].filter(Boolean).join(' · ')||'Skill'}</p><h2>${skillTitle(g)}</h2></div>
-        </div>
-        ${gemTraits(g)?hint(gemTraits(g)):''}
-        ${g.source?hint('Source · '+g.source):''}
-        ${supports(g)}
-        ${canReplaceSkill(g)?button('try-skill','Change in Lab','lab','link',i):g.granted?hint('Try replacing the granting item in Build Lab.'):''}
-      </section>`)}
-    </div>`:notice('No skills recorded.')}`
+  const rank=g=>(g.main??(g.name===main))?0:list(g.supports).length?1:g.source?3:2
+  const sorted=groups.map((g,i)=>({g,i})).sort((a,b)=>rank(a.g)-rank(b.g))
+  return html`${titleBlock(v,groups.length+' skills · '+groups.reduce((n,g)=>n+list(g.supports).length,0)+' supports')}
+    <div class="spells">${sorted.map(({g,i})=>{
+      const slot=g.granted?list(v.c.items).findIndex(item=>granted(g,item)):-1
+      return html`<article class="spell ${rank(g)===0?'chosen':''}">
+        <div><p class="kicker">${[!rank(g)?'Main skill':'',g.granted?'Granted':g.source?'Built-in':'',skillLevel(g)].filter(Boolean).join(' · ')||'Skill'}</p>
+        <h2>${skillTitle(g)}</h2><small>${[gemTraits(g),g.source].filter(Boolean).join(' · ')}</small></div>
+        <div>${list(g.supports).length?supports(g):''}</div>
+        ${canReplaceSkill(g)?button('try-skill','Compare','lab','outline',i):slot>=0&&canReplaceItem(v.c.items[slot])?button('try-item','Compare item','lab','outline',slot):''}
+      </article>`
+    })}</div>${groups.length?'':notice('No skills recorded.')}`
 }
-
 function treeModel(v) {
   const key=[v.id,v.c?.revision,v.c?.treeVersion,list(v.c?.passives).join(',')].join('|')
   if(v.graphKey!==key||v.graphSource!==v.state.tree) {
@@ -563,31 +558,32 @@ function compareSnapshots(v,a,b) {
 }
 function sessions(v) {
   const snaps=historyOf(v),d=v.draft
-  const a=snaps.find(s=>readKey(s)===d.before)||snaps[1],b=snaps.find(s=>readKey(s)===d.after)||snaps[0]
+  const at=Math.max(0,lastChange(snaps))
+  const a=snaps.find(s=>readKey(s)===d.before)||snaps[at+1],b=snaps.find(s=>readKey(s)===d.after)||snaps[at]
   const select=(which,title,current)=>html`<label>${title}<select data-input="${which}">
     ${snaps.map(s=>html`<option value="${readKey(s)}"${selected(s===current)}>${readTime(s)?fullTime.format(readTime(s))+' IST':'Undated'} · ${source(s)} · Lv. ${s.level??'—'}</option>`)}
   </select></label>`
-  return html`${titleBlock(v,'Snapshots in India time. Roster checks can include characters you didn’t play.')}
+  return html`${titleBlock(v,'Checks cover all characters, including those you didn’t play.')}
     <div class="log-grid">
       <section class="panel" id="compare">
         ${rule('Snapshots','Before and after',icon('compare',24))}
         ${a?html`<div class="compare-fields">${select('before','Before',a)}${select('after','After',b)}</div>
           ${a===b?hint('Choose two different snapshots.'):
             readTime(a)>readTime(b)?html`${hint('The first date is later.')}${button('flip','Swap dates','compare','outline')}`:
-            compareSnapshots(v,a,b)}`:
+            !differs(a,b)?hint('Build and experience are unchanged between these checks.'):compareSnapshots(v,a,b)}`:
           html`${hint('Your first build is saved. A second snapshot unlocks gear, skill, passive and stat changes.')}
             ${button('page','View current build','arrow','link','overview')}`}
       </section>
       <section class="panel timeline">
         ${rule('History',snaps.length+' snapshot'+(snaps.length===1?'':'s'))}
-        <ol>${snaps.map((s,i)=>html`<li>
+        <details data-keep="archive"><summary>All checks</summary><ol>${snaps.map((s,i)=>html`<li>
           <p class="kicker">${source(s)}</p>
           <strong>${stamp(readTime(s),true)}</strong>
           ${s.at&&readTime(s)-s.at>60000?hint(html`Build data from ${stamp(s.at)}`):''}
           ${s.session?.recovered?hint('Recovered after a restart. The end time and play duration are unknown.'):s.session?.endedAt?hint(html`Session ended ${stamp(s.session.endedAt)} ${duration(s)?' · '+duration(s):''}`):''}
           <p>${snaps[i+1]?smallDelta(snaps[i+1],s):profile(s)+(finite(s.experience)?' · '+number(s.experience)+' XP':'')}</p>
           ${snaps[i+1]?button('review','Compare with prior','compare','link',i):''}
-        </li>`)}</ol>
+        </li>`)}</ol></details>
       </section>
     </div>`
 }
@@ -595,11 +591,11 @@ function sessions(v) {
 function recommendations(v) {
   const recs=list(v.state.recommendations)
   return html`<section class="panel advice">
-    ${rule('Based on this build','Suggestions',icon('locate',24))}
+    ${rule('','Suggestions',icon('locate',24))}
     ${recs.length?recs.map((r,i)=>{
       const added=v.draft.plan.steps.some(t=>t.text===r.title)
       return html`<article>
-        <h3>${r.title}</h3>${hint(r.detail)}
+        <details data-keep="rec-${i}"><summary>${r.title}</summary>${hint(r.detail)}</details>
         ${button('add-rec',added?'In your plan':'Add to plan',added?'check':'plus','link',i,added||v.draft.plan.steps.length>=12)}
       </article>`
     }):hint('No recommendations yet. Choose your own goal or discuss the build in ChatGPT.')}
@@ -608,12 +604,13 @@ function recommendations(v) {
 function planPage(v) {
   const d=v.draft,p=d.plan,s=v.state
   const changed=canonicalPlan(p)!==d.savedPlan
-  return html`${titleBlock(v,'Set a goal and order your steps. The first unfinished step appears on the overview.')}
+  return html`${titleBlock(v,'')}
     <div class="plan-grid">
       <section class="panel planner">
-        ${rule('For '+v.c.name,html`Run plan ${pendingTag(v)}`,icon('plan',24))}
+        <div class="rowhead"><h2>Goal ${pendingTag(v)}</h2>
+        ${button('save-plan',s.busy?'Working…':planPending(v)?'Pending sync':'Save plan','check','primary','',blocked(s)||d.saving||planPending(v))}</div>
         ${d.planConflict?notice('The saved plan changed elsewhere. Reload it or save this version deliberately.','warn'):''}
-        <label>Goal<textarea data-input="goal" rows="2" maxlength="360" autocomplete="off" spellcheck="false" placeholder="What would make this run a success?">${p.goal}</textarea></label>
+        <label><span class="sr">Goal</span><textarea data-input="goal" rows="2" maxlength="360" autocomplete="off" spellcheck="false" placeholder="What would make this run a success?">${p.goal}</textarea></label>
         <h3>Priorities</h3>
         <ol class="task-list">${p.steps.map((t,i)=>html`<li class="task ${t.done?'done':''}">
           <button class="task-check" type="button" aria-label="${t.done?'Mark unfinished':'Complete'} step ${i+1}" data-action="toggle" data-key="${i}" aria-pressed="${t.done}">${t.done?icon('check'):i+1}</button>
@@ -703,19 +700,20 @@ function lab(v) {
   const eligible=d.kind==='item'?itemSlots(list(v.c.items)).includes(d.slot):d.kind==='skill'?list(v.c.skills).some(canReplaceSkill):trialNode(treeModel(v).byId.get(d.node))
   const pending=pendingLab(s)
   const label=d.simulating?'Submitting…':pending?s.simulation.state==='running'?'Calculating…':'Waiting for PC':'Compare in PoB'
-  return html`${titleBlock(v,'Compare one change on an isolated PoB copy. Your saved build and game stay untouched.')}
+  return html`${titleBlock(v,'Preview one change without affecting your character.')}
     <section class="panel experiment">
       ${pending?notice(s.simulation.state==='running'?'The PC is calculating this experiment. Results will appear below.':'An experiment is queued. Wait for the PC to finish before submitting another.'):''}
       <div class="tabs" role="group" aria-label="Experiment type">
         ${[['item','Item'],['skill','Skill'],['passive','Passive']].map(([kind,label])=>html`<button type="button" data-action="kind" data-key="${kind}" aria-pressed="${d.kind===kind}">${label}</button>`)}
       </div>
-      <p class="trial-context">Snapshot · ${stamp(v.c.at)} ${treeVersion(v.c)?' · '+treeVersion(v.c):''}${v.c.revision?' · '+String(v.c.revision).slice(0,10):''}</p>
+
       ${fields}
       <div class="trial-actions">
         ${button('simulate',label,'lab','primary','',blocked(s)||pending||d.simulating||!v.c.revision||!eligible||staleBuild(v))}
         ${button('discard','Discard experiment','undo','ghost','',pending||d.simulating)}
       </div>
       ${hint(staleBuild(v)?'Build Lab needs a current, confirmed roster entry. Refresh all to check for updates.':netDown(s)?'Reconnect to request a simulation.':'The PC runs this calculation when available. Results are estimates.')}
+      <details data-keep="source"><summary>Build used</summary>${hint(html`${stamp(v.c.at)} · ${treeVersion(v.c)} · ${String(v.c.revision||'').slice(0,10)}`)}</details>
     </section>
     ${labResult(v)}`
 }
@@ -772,6 +770,7 @@ function help() {
 function account(v) {
   const s=v.state
   return html`<h2 id="dialog-title">Account & app</h2>
+    ${button('modal','Sync details','refresh','link','status')}
     ${iconRow('Private ledger','Your saved build is separate from every Lab experiment.','lock')}
     ${s.standalone?iconRow('Installed app','This window is running in standalone mode.','install'):iconRow('Install on Android','Open the browser menu and choose Install app or Add to Home screen.','install')}
     <dl class="rows">
@@ -812,9 +811,7 @@ function workspace(v) {
             ${row?button('retry','Reload details','refresh','outline','',blocked(s)):''}
             ${refreshButton(s)}
           </section>`}
-          <footer class="footnote">
-            <span>Exile Ledger · Lumio Forge</span>${button('modal','Sync details','refresh','link','status')}
-          </footer>
+
         </main>
       </div>
       ${mobileNav(v)}
@@ -870,12 +867,14 @@ function paint(v,reset=false) {
   v.map?.destroy();v.map=null
   root.querySelector('dialog[open]')?.close()
   root.innerHTML=output
+  if(ready&&v.page==='equipment')filterGear(root,v.draft.gear)
   root.querySelectorAll('.planner textarea').forEach(resizePlanField)
   for(const d of root.querySelectorAll('details[data-keep]'))if(opened.includes(d.dataset.keep))d.open=true
   for(const row of root.querySelectorAll('[data-scroll]')) {
     const pos=scrolls.get(row.dataset.scroll)
     if(pos){row.scrollTop=pos[0];row.scrollLeft=pos[1]}
   }
+  if(reset)for(const row of root.querySelectorAll('.party [aria-pressed=true]'))row.scrollIntoView({block:'nearest',inline:'nearest'})
   const sheet=root.querySelector('dialog')
   if(sheet){
     sheet.addEventListener('cancel',e=>{e.preventDefault();closeSheet(v)})
@@ -897,6 +896,7 @@ function paint(v,reset=false) {
 function navigate(v,page,push=true) {
   if(!Object.hasOwn(sections,page))return
   if(push&&page!==v.page)history.pushState({...history.state,exilePage:page},'')
+  if(page==='plan')v.draft.quick=false
   v.page=page;v.modal=null;v.feedback='';v.showReceipt=false
   paint(v,true)
 }
@@ -925,7 +925,8 @@ function updateText(v,node) {
   resizePlanField(node)
   const d=v.draft,value=node.value
   const field=node.getAttribute('data-input')
-  if(field==='goal')d.plan.goal=value
+  if(field==='gear'){d.gear=value;filterGear(v.root,value)}
+  else if(field==='goal')d.plan.goal=value
   else if(field==='step'&&d.plan.steps[node.dataset.key])d.plan.steps[node.dataset.key].text=value
   else if(field==='new-step')d.newStep=value
   else if(field==='query'){
@@ -942,8 +943,9 @@ function changeSelection(v,node) {
   d[key]=key==='skill'?Number(node.value):node.value
   if(key==='before'||key==='after') {
     const snaps=historyOf(v)
-    if(!d.before&&snaps[1])d.before=readKey(snaps[1])
-    if(!d.after&&snaps[0])d.after=readKey(snaps[0])
+    const at=Math.max(0,lastChange(snaps))
+    if(!d.before&&snaps[at+1])d.before=readKey(snaps[at+1])
+    if(!d.after&&snaps[at])d.after=readKey(snaps[at])
   }
   paint(v)
 }
@@ -1059,9 +1061,17 @@ async function route(v,el) {
       if(!blocked(s)&&!running(s))return v.actions.refresh()
       return
     case 'character':
-      closeSheet(v)
+      if(v.modal)closeSheet(v)
       if(key===v.id)return
       return v.actions.select(key)
+    case 'history':d.before=d.after='';return navigate(v,'sessions')
+    case 'quick-step':{
+      if(!d.plan.steps[i]||d.saving||blocked(s)||planPending(v))return
+      if(d.planConflict||d.newStep||!d.quick&&canonicalPlan(d.plan)!==d.savedPlan)return navigate(v,'plan')
+      d.plan.steps[i].done=!d.plan.steps[i].done
+      if(suggestedPlan(v)){d.quick=true;paint(v);return}
+      return savePlan(v)
+    }
     case 'page':return navigate(v,key)
     case 'zoom':
       if(key==='fit'||key==='all')v.map?.reset(key==='all')
@@ -1160,7 +1170,7 @@ export function render(root,state,actions) {
   const remote=canonicalPlan(current)
   if(remote!==d.savedPlan){
     if(d.savedPlan===canonicalPlan(d.plan)||remote===canonicalPlan(d.plan)){
-      d.savedPlan=remote;d.plan=planCopy(current);d.planConflict=false
+      d.quick=false;d.savedPlan=remote;d.plan=planCopy(current);d.planConflict=false
     }else if(!d.saving)d.planConflict=true
   }
   if(v.waitingPlan&&!planPending(v)){

@@ -19,7 +19,7 @@ const files=new Map()
 const output=await build({
   entryPoints:[join(app,'web/app.js'),join(app,'web/styles.css')],
   outdir:dir,entryNames:'assets/[name]-[hash]',chunkNames:'assets/[name]-[hash]',
-  bundle:true,splitting:true,minify:true,charset:'utf8',target:'es2022',platform:'browser',format:'esm',
+  assetNames:'assets/[name]-[hash]',loader:{'.webp':'file'},bundle:true,splitting:true,minify:true,charset:'utf8',target:'es2022',platform:'browser',format:'esm',
   nodePaths:[join(runtime,'node_modules')],legalComments:'none',write:false,metafile:true
 })
 let main,css
