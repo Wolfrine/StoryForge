@@ -1,0 +1,21 @@
+{
+  "id": "/poe2/",
+  "name": "Exile Ledger · Lumio Forge",
+  "short_name": "Exile Ledger",
+  "description": "Review your Path of Exile 2 roster and plan your next run in private.",
+  "lang": "en",
+  "start_url": "/poe2/",
+  "scope": "/poe2/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1017",
+  "theme_color": "#0d1017",
+  "prefer_related_applications": false,
+  "categories": ["games", "utilities"],
+  "icons": [
+    {"src": "/poe2/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any"},
+    {"src": "/poe2/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any"},
+    {"src": "/poe2/maskable-192.png", "type": "image/png", "sizes": "192x192", "purpose": "maskable"},
+    {"src": "/poe2/maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"}
+  ]
+}

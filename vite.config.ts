@@ -39,7 +39,8 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/__/],
+        navigateFallbackDenylist: [/^\/__/, /^\/poe2(?:\/|$)/],
+        globIgnores: ['poe2/**', '**/node_modules/**/*'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
