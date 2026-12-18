@@ -146,6 +146,9 @@ return function(ops,util)
     ops['build.load']({xml=args.xml,discard=true,name='Build Lab'})
     local b=util.build()
     refresh(b)
+    if args.analysis then
+      return dofile(POBAI_ADAPTER..'/ops/exile-insight.lua')(b,args,refresh)
+    end
     local before=report(b)
     local change=args.change
     if not change then return before end

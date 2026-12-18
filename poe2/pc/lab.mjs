@@ -51,7 +51,8 @@ export async function simulate(row,revision,change){
   if(!Number.isFinite(right.life)||!Number.isFinite(left.life))throw fail('MODEL_INVALID')
   // Re-read the source copy and verify its digest after the disposable process exits.
   if(loadBuild(row.id,revision).xml!==xml)throw fail('COPY_CHANGED')
-  return {characterId:row.id,kind:trial.kind,revision,state:'complete',at:Date.now(),before:left,after:right,
+  const comparable=left.mainSkill===right.mainSkill&&!minus(a,b).some(x=>x.startsWith(left.mainSkill+' · '))
+  return {comparable,characterId:row.id,kind:trial.kind,revision,state:'complete',at:Date.now(),before:left,after:right,
     lostSkills:minus(a,b),gainedSkills:minus(b,a),assumptions:[note,...caution,...list(after.notices),c.assumptions[0],c.assumptions[2],
       'One isolated PoB calculation. Equipped stats are estimates under the default target and imported configuration. No changes were saved to the character.']}
 }

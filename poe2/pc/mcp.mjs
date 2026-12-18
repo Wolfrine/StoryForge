@@ -56,6 +56,11 @@ tool('character','Gear, modifiers, skills and supports, tree, defence, damage as
   const {row,data}=await member(characterId)
   return {row,character:await get('characters/'+row.id),plan:data.plans[row.id]}
 })
+tool('insights','Power, limitations, tested changes, gear and the last check for one verified character.',pair,async({characterId})=>{
+  const {row,data}=await member(characterId)
+  const c=await get('characters/'+row.id)
+  return {row,analysis:c.revision===row.revision?c.analysis||null:null,checks:data.events.flatMap(e=>e.results.filter(x=>x.id===row.id).map(x=>({...x,source:e.source}))).slice(0,2)}
+})
 tool('history','Recent successful and partial reads for a character, newest first. Distinguish manual, real and simulated sessions.',pair,async({characterId})=>{
   const {data,row}=await member(characterId)
   return {name:row.name,events:data.events.flatMap(({results,...event})=>results.filter(r=>r.id===row.id).map(r=>({...event,...r,runId:event.id})))}

@@ -11,7 +11,11 @@ const num=n=>Number.isFinite(n)?Math.round(n*1000)/1000:null
 const sortById=(a,b)=>a.id-b.id
 const same=(a,b)=>hash(a)===hash(b)
 export const pack=v=>JSON.parse(JSON.stringify(v))
-export const modelVersion=sha(readFileSync(new URL('model.lua',import.meta.url))).slice(0,12)+'-3'
+// Analytics is downstream of import. The dispatch hook must not turn an
+// unchanged character into a new equipment revision.
+const importer=readFileSync(new URL('model.lua',import.meta.url),'utf8')
+  .replace(/    if args\.analysis then\r?\n[^\n]+\n    end\r?\n/,'')
+export const modelVersion=sha(importer).slice(0,12)+'-3'
 export const snapshotPath=(id,rev)=>join(dataDir,'builds',id,rev+'.json')
 export function loadBuild(id,revision){
   if(!/^[0-9a-f]{24}$/.test(id)||!/^[a-f0-9]{32}$/.test(revision))throw fail('BAD_CHARACTER')

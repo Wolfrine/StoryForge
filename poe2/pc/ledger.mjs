@@ -4,6 +4,7 @@ import {read,save,fail,wait} from './runtime.mjs'
 import {discover,download,dataDir} from './source.mjs'
 import {confirm,atlas,loadBuild,modelVersion,pack,proposedPlan,suggest} from './character.mjs'
 import {differences,issue,planValue,idOk,revisionOk} from '../shared.mjs'
+import {analyse,summary} from './analyse.mjs'
 import {simulate} from './lab.mjs'
 import {spend,event,printable} from './cloud.mjs'
 
@@ -69,6 +70,39 @@ export class Ledger {
     }
     this.index.presentation=version
     await this.commit(docs)
+  }
+  // Keep source confirmation and optional optimisation independent. A bad
+  // price response or unsupported skill must never roll back the game read.
+  async analyseRoster(){
+    const docs=[]
+    for(const row of this.index.roster){
+      if(!row.revision||row.error||row.missing)continue
+      try{
+        const c=snapshotFor(row)
+        const a=await analyse(c)
+        if(row.analysisAt===a.at&&row.priceAt===a.market.at&&row.priceStale===a.market.stale&&
+          row.analysisRevision===row.revision&&!row.analysisError)continue
+        const last=this.index.events.find(ev=>ev.results.some(r=>r.id===row.id&&r.revision===row.revision))
+        const doc=pack({...c,analysis:a,source:last?.source||'initial',session:last?.session||null,run:last?.id})
+        if(Buffer.byteLength(JSON.stringify(doc))>820000)throw fail('TOO_LARGE')
+        docs.push(['characters/'+row.id,doc])
+        Object.assign(row,{analysisAt:a.at,analysisRevision:row.revision,priceAt:a.market.at,priceStale:a.market.stale,summary:summary(doc)})
+        delete row.analysisError
+        event('insights',{characterId:row.id,tests:a.tests,incomplete:a.incomplete,market:a.market.at})
+      }catch(e){
+        row.analysisError=printable(e)
+        event('insights-unavailable',{characterId:row.id,code:row.analysisError})
+      }
+    }
+    await this.commit(docs)
+  }
+  queueAnalysis(){
+    if(this.analysisQueued)return
+    this.analysisQueued=true
+    this.serial(async()=>{
+      this.analysisQueued=false
+      await this.analyseRoster()
+    }).catch(e=>event('insights-delivery-failed',{code:printable(e)}))
   }
   async markWaiting(source,session,notBefore){
     const r=this.index.refresh
@@ -159,6 +193,10 @@ export class Ledger {
         const isNew=!prev?.revision,different=prev?.revision!==s.revision
         const xpChanged=prev&&prev.experience!==s.experience
         const row=rowFor(s,different?s.checkedAt:prev.updatedAt)
+        row.summary=summary(s)
+        if(!different&&!xpChanged&&prev?.analysisRevision===row.revision){
+          for(const key of ['analysisAt','analysisRevision','priceAt','priceStale','summary','analysisError'])if(prev[key]!=null)row[key]=prev[key]
+        }
         const plan=this.index.plans[s.id]
         if(!plan||different&&plan.suggested)this.index.plans[s.id]=proposedPlan(s)
         s.recommendations=suggest(s)
@@ -222,6 +260,7 @@ export class Ledger {
     this.index.ownerVerifiedAt=startedAt
     const status=await this.commit(docs,pwaOnly)
     if(status.pwa)save(catalogs,sent)
+    if(found)this.queueAnalysis()
     event('refresh-finished',{run,source,finishedAt,state,count:found,created,changed,delivery:status})
     return refresh
   }

@@ -77,6 +77,7 @@ async function run(){
   }else{
     await ledger.serial(()=>ledger.commit())
     await Promise.all(keys.map(k=>mirrors.watch(k,req=>sessions.request(req))))
+    ledger.queueAnalysis()
     event('worker-ready',{watcher:ledger.watcher})
   }
 }

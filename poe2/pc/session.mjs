@@ -1,4 +1,4 @@
-import {watch,existsSync} from 'node:fs'
+import {watch,existsSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
@@ -100,6 +100,17 @@ export class Sessions {
             this.play={};save(playFile,this.play);this.release()
           }else this.schedule()
         }else if(this.play.active&&!this.play.active.simulated)this.end(Date.now(),true)
+        else if(!this.play.active){
+          // A whole play session may have happened while the helper was closed.
+          // Only infer possible activity from metadata, never read chat logs.
+          const last=this.ledger.index.refresh
+          const stamp=statSync(join(this.game,'logs','Client.txt'),{throwIfNoEntry:false})?.mtimeMs
+          if(stamp&&stamp<=Date.now()&&last.lastSuccessAt&&stamp>Math.max(last.lastSuccessAt,last.startedAt||0)){
+            const due={endedAt:Math.floor(stamp),recovered:true,estimated:true,simulated:false}
+            this.play={due};save(playFile,this.play)
+            this.schedule()
+          }
+        }
       }
     })
   }

@@ -53,7 +53,7 @@ if(process.argv.includes('--restore')){
   const owner=process.env.EXILE_ACCOUNT
   if(!owner || !/^.{1,48}#\d{4}$/.test(owner))throw Error('Set the verified GGG display name for installation')
   atomic(join(ai,'adapter/ops/exile-owner.sha1'),sha(owner.toLowerCase(),'sha1'))
-  for(const kind of ['live','model']){
+  for(const kind of ['live','model','insight']){
     const src=join(project,'pc',kind+'.lua')
     if(existsSync(src)) atomic(join(ai,'adapter/ops/exile-'+kind+'.lua'),bytes(src))
   }
