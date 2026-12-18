@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline'
 import {project,read,save,fail} from './runtime.mjs'
 import {dataDir} from './source.mjs'
 import {event} from './cloud.mjs'
+import {issue} from '../shared.mjs'
 const playFile=join(dataDir,'play.json')
 const defaultGame='H:/SteamLibrary/steamapps/common/Path of Exile 2'
 export const SAVE_GRACE=90000
@@ -19,22 +20,44 @@ export class Sessions {
     this.deferred=new Map()
     this.idle=new Promise(resolve=>this.onProbe=resolve)
   }
+  unavailable(reason){
+    this.ledger.watcher='unavailable'
+    this.onProbe(false)
+    // A saved grace period is not a live timer until an idle probe has re-armed it.
+    // Failed detection must never hold subsequent manual and chat commands indefinitely.
+    const interrupted=this.play.due&&!this.timer?this.play.due:null
+    if(interrupted){
+      this.play={}
+      save(playFile,this.play)
+    }
+    event(reason,{interrupted:!!interrupted})
+    this.ledger.serial(async()=>{
+      const r=this.ledger.index.refresh
+      if(interrupted&&['pending','running'].includes(r.state)){
+        this.ledger.index.refresh={source:r.source,state:'error',code:'INTERRUPTED',
+          requestedAt:interrupted.endedAt,lastSuccessAt:r.lastSuccessAt,finishedAt:Date.now(),
+          message:issue('INTERRUPTED')}
+      }
+      await this.ledger.commit()
+    }).catch(()=>{})
+    if(interrupted)this.release()
+  }
   observe(){
     const folder=join(this.game,'logs')
     if(!existsSync(join(this.game,'PathOfExileSteam.exe'))||!existsSync(folder)){
-      this.ledger.watcher='unavailable'
-      event('game-install-unavailable')
-      return
+      return this.unavailable('game-install-unavailable')
     }
-    this.watcher=watch(folder,{persistent:true},(_,file)=>{
-      if(file&&!/^Client(?:\.txt|.*\.log)$/i.test(file))return
-      if(this.child||this.probeTimer||this.closed)return
-      this.probeTimer=setTimeout(()=>{this.probeTimer=null;this.probe()},400)
-    })
+    try{
+      this.watcher=watch(folder,{persistent:true},(_,file)=>{
+        if(file&&!/^Client(?:\.txt|.*\.log)$/i.test(file))return
+        if(this.child||this.probeTimer||this.closed)return
+        this.probeTimer=setTimeout(()=>{this.probeTimer=null;this.probe()},400)
+      })
+    }catch{return this.unavailable('session-watcher-error')}
     this.watcher.on('error',()=>{
-      this.ledger.watcher='unavailable'
-      event('session-watcher-error')
-      this.ledger.serial(()=>this.ledger.commit()).catch(()=>{})
+      if(this.closed)return
+      this.watcher?.close();this.watcher=null
+      this.unavailable('session-watcher-error')
     })
     this.ledger.watcher='armed'
     event('watcher-armed')
@@ -42,8 +65,11 @@ export class Sessions {
   }
   probe(initial=false){
     if(this.child||this.closed)return
-    const child=this.child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',join(project,'pc','wait-game.ps1'),'-GameDirectory',this.game],
-      {stdio:['ignore','pipe','ignore'],windowsHide:true,cwd:this.game})
+    let child
+    try{
+      child=this.child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',join(project,'pc','wait-game.ps1'),'-GameDirectory',this.game],
+        {stdio:['ignore','pipe','ignore'],windowsHide:true,cwd:this.game})
+    }catch{return this.unavailable('game-probe-failed')}
     const output=createInterface({input:child.stdout})
     let seen=false,ended=false
     output.on('line',line=>{
@@ -53,15 +79,17 @@ export class Sessions {
       if(part[1]==='START'){this.onProbe(false);seen=true;this.start(Number(part[2]))}
       else if(seen){ended=true;this.end(Number(part[2]))}
     })
-    child.once('error',()=>{event('game-probe-failed')})
+    child.once('error',()=>{if(!this.closed)this.unavailable('game-probe-failed')})
     child.once('close',code=>{
       this.child=null
       if(this.closed)return
       if(code||code===null||seen&&!ended){
-        this.ledger.watcher='unavailable'
-        event('game-probe-failed')
-        this.ledger.serial(()=>this.ledger.commit()).catch(()=>{})
+        if(this.ledger.watcher!=='unavailable')this.unavailable('game-probe-failed')
         return
+      }
+      if(this.watcher&&this.ledger.watcher==='unavailable'){
+        this.ledger.watcher='armed'
+        this.ledger.serial(()=>this.ledger.commit()).catch(()=>{})
       }
       if(initial&&!seen){
         event('watcher-idle')
@@ -69,7 +97,7 @@ export class Sessions {
         if(this.play.due){
           const last=this.ledger.index.events[0]
           if(last?.session?.endedAt===this.play.due.endedAt){
-            this.play={};save(playFile,this.play)
+            this.play={};save(playFile,this.play);this.release()
           }else this.schedule()
         }else if(this.play.active&&!this.play.active.simulated)this.end(Date.now(),true)
       }
@@ -92,7 +120,7 @@ export class Sessions {
   start(startedAt,simulated=false){
     if(simulated&&(this.play.active||this.play.due||this.child))throw fail('BUSY')
     if(!simulated&&this.play.active?.simulated)this.play={}
-    clearTimeout(this.timer)
+    clearTimeout(this.timer);this.timer=null
     const previous=this.play.due||this.play.active
     this.play={active:{startedAt:previous&&!previous.simulated&&!simulated?Math.min(previous.startedAt,startedAt):startedAt,simulated}}
     save(playFile,this.play)

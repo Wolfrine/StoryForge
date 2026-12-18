@@ -75,7 +75,7 @@ async function run(){
     sessions.start(Date.now(),true)
     sessions.end(Date.now())
   }else{
-    await ledger.commit()
+    await ledger.serial(()=>ledger.commit())
     await Promise.all(keys.map(k=>mirrors.watch(k,req=>sessions.request(req))))
     event('worker-ready',{watcher:ledger.watcher})
   }
