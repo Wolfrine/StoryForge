@@ -1,0 +1,38 @@
+    // BEGIN EXILE LEDGER 1
+    match /exileLedger/{uid} {
+      function ledgerOwner() {
+        return request.auth != null && request.auth.uid == uid && uid == '__PINNED_OWNER_UID__'
+          && request.auth.token.email_verified == true
+          && request.auth.token.firebase.sign_in_provider == 'google.com';
+      }
+      function ledgerRequest(d) {
+        return d.keys().hasAll(['state','kind','requestedAt'])
+          && d.state == 'pending' && d.requestedAt == request.time
+          && ((d.kind == 'refresh' && d.keys().hasOnly(['state','kind','requestedAt']))
+            || (d.characterId is string && d.characterId.matches('[a-f0-9]{24}')
+              && ((d.kind == 'plan'
+                && d.keys().hasOnly(['state','kind','requestedAt','characterId','plan','base'])
+                && d.base is int && d.base >= 0
+                && d.plan is map && d.plan.keys().hasOnly(['goal','steps'])
+                && d.plan.goal is string && d.plan.goal.size() <= 360
+                && d.plan.steps is list && d.plan.steps.size() <= 12)
+              || (d.kind == 'simulate'
+                && d.keys().hasOnly(['state','kind','requestedAt','characterId','change','revision'])
+                && d.revision is string && d.revision.matches('[a-f0-9]{32}')
+                && d.change is map && d.change.kind in ['item','skill','passive']
+                && d.change.keys().hasOnly(['kind','slot','text','node','remove','index','gem'])
+                && (!('text' in d.change) || (d.change.text is string && d.change.text.size() <= 12000))
+              ))));
+      }
+      allow get: if ledgerOwner();
+      match /{section}/{docId} {
+        allow get: if ledgerOwner() && section in ['characters','sessions','catalog','commands','comparisons','simulations'];
+      }
+      match /characters/{id}/versions/{version} {
+        allow get: if ledgerOwner();
+      }
+      match /commands/{id} {
+        allow create: if ledgerOwner() && id.matches('[A-Za-z0-9_-]{12,80}') && ledgerRequest(request.resource.data);
+      }
+    }
+    // END EXILE LEDGER 1
