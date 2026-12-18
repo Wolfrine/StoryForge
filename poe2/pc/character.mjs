@@ -116,18 +116,43 @@ function validateSource(c,o){
   for(const group of list(c.passives.specialisations))for(const id of list(group))if(!ids.has(id))throw fail('IMPORT_SPECIALISATION')
   const expected=[...list(c.equipment),...list(c.jewels)].filter(it=>it.inventoryId!=='Chakra')
   if(list(o.items).length!==expected.length)throw fail('IMPORT_ITEM')
-  const remaining=[...list(o.skills)]
+  return validateSkills(c,o)
+}
+// PoB CalcSetup regenerates default attacks at the highest level allowed by
+// character level. A buckler Parry and a dual-sword Parry share a display name.
+function bucklerGrant(c,skill,g){
+  if(g.source!=='Default Attack'||g.gems[0]?.id!=='Metadata/Items/Gem/SkillGemParry')return false
+  const slot=({'Weapon 2':'Offhand','Weapon 2 Swap':'Offhand2'})[g.slot]
+  return !!slot&&list(c.equipment).some(item=>item.inventoryId===slot&&
+    /(?:Buckler|Targe)$/.test(item.baseType)&&list(item.grantedSkills).some(grant=>
+      list(grant.values).some(value=>value[0]===skill.baseType)))
+}
+function parryLevel(level){
+  const data=readFileSync(join(home,'engine','Data','Skills','other.lua'),'utf8')
+  const levels=data.split('skills["ParryPlayer"] = {')[1]?.split('levels = {')[1]?.split('\n\t}')[0]
+  const entries=[...(levels||'').matchAll(/\[(\d+)\] = \{[^\n]*?levelRequirement = (\d+),/g)]
+  return entries.reduce((best,[,rank,required])=>Number(required)<=level?Math.max(best,Number(rank)):best,0)
+}
+function validateSkills(c,o){
+  const remaining=[...list(o.skills)],grants=[]
   for(const skill of list(c.skills)){
     const expected=[skill,...list(skill.socketedItems)]
+    const buckler=skill.baseType==='Parry'&&skill.gemSkill?.endsWith('/HuntressBucklerParry.png')
+    const lvl=s=>parseInt(list(s.properties).find(p=>p.name==='Level')?.values?.[0]?.[0],10)
     const match=remaining.findIndex(g=>list(g.gems).length===expected.length&&expected.every((s,i)=>{
       const gem=g.gems[i]
-      const lvl=parseInt(list(s.properties).find(p=>p.name==='Level')?.values?.[0]?.[0],10)
-      return gem&&!gem.error&&!gem.calculationStatus&&[s.baseType,s.typeLine].some(v=>v&&clean(v)===clean(gem.name))
-        &&(!Number.isFinite(lvl)||lvl===gem.level)
+      if(!gem||gem.error||gem.calculationStatus||![s.baseType,s.typeLine].some(v=>v&&clean(v)===clean(gem.name)))return false
+      if(i===0&&buckler){
+        if(!bucklerGrant(c,skill,g)||!(lvl(s)>0))return false
+        return lvl(s)===gem.level||lvl(s)===1&&gem.level===parryLevel(c.level)
+      }
+      return !Number.isFinite(lvl(s))||lvl(s)===gem.level
     }))
     if(match<0)throw fail('IMPORT_SKILL')
-    remaining.splice(match,1)
+    const [group]=remaining.splice(match,1)
+    if(buckler)grants.push({group:group.group,slot:group.slot,level:lvl(skill),modelLevel:group.gems[0].level})
   }
+  return grants
 }
 export function suggest(c){
   const result=[],s=c.stats, skills=c.skills, main=skills.find(g=>g.main)||skills.find(g=>g.name===s.mainSkill)
@@ -165,7 +190,7 @@ async function importCompatible(c,preferred){
         if(list(c.passives.hashes).some(n=>!ids.has(n)&&n!==34570))continue
       }
       const o=await calculate('model',{tree,character:c})
-      validateSource(c,o)
+      o.grants=validateSource(c,o)
       return o
     }catch(e){
       if(!['IMPORT_PASSIVE','IMPORT_CHOICE','IMPORT_SPECIALISATION'].includes(e.code))throw e
@@ -192,6 +217,7 @@ export async function confirm(record,previous){
     ||!same(list(o.quests),list(restored.quests))||restored.penalty!==o.penalty||
     !same(gear(restored).map(i=>[i.slot,i.name,i.mods]),items.map(i=>[i.slot,i.name,i.mods]))||
     !same(gems(restored).map(g=>[g.name,g.level,g.supports]),skills.map(g=>[g.name,g.level,g.supports])))throw fail('SAVE_MISMATCH')
+  if(o.grants.length&&!same(o.grants,validateSkills(c,restored)))throw fail('SAVE_MISMATCH')
   const cat=await atlas(o.treeVersion)
   const ids=new Set(allocations.map(n=>n.id))
   const adjacent=cat.nodes.filter(n=>!ids.has(n.id)&&n.type!=='start'&&n.links.some(id=>ids.has(id)))
@@ -201,6 +227,11 @@ export async function confirm(record,previous){
     quests:list(o.quests),questFlags:list(o.questFlags),penalty:o.penalty,assumptions:assumptions(o),warnings:warnings(restored,items),
     verified:{equipment:list(c.equipment).length,jewels:list(c.jewels).length,skills:list(c.skills).length,
       links:list(c.skills).reduce((n,s)=>n+list(s.socketedItems).length,0),passives:allocations.length,sourceHashes:list(c.passives.hashes).length}}
+  for(const grant of o.grants){
+    const skill=skills.find(s=>s.group===grant.group)
+    Object.assign(skill,grant,{granted:true})
+    if(grant.level!==grant.modelLevel)result.warnings.push(grant.slot+' buckler Parry is level '+grant.level+' in the import. PoB models this default attack at level '+grant.modelLevel+' based on character level.')
+  }
   result.recommendations=suggest(result)
   const snapshot=pack(result)
   atomic(file.replace(/\.json$/,'.xml'),o.xml)

@@ -243,12 +243,15 @@ export class Ledger {
       }
     }
     const finishedAt=stamp()
-    const state=found===refs.length&&before.size===0?'complete':found?'partial':'error'
+    // A first disappearance needs attention. Repeat absences stay explicitly
+    // marked and retained, but do not freeze freshness of the current roster.
+    const newlyMissing=[...before.values()].some(row=>!row.missing)
+    const state=found===refs.length&&!newlyMissing?'complete':found?'partial':'error'
     const first=created?' · '+created+' first reads':''
     const missing=before.size?' · '+before.size+' absent from source':''
     Object.assign(refresh,{state,count:found,created,changed,missing:before.size,finishedAt,
       message:found+' of '+refs.length+' characters verified'+first+' · '+changed+' builds changed'+missing+'.'+
-        (state==='complete'?'':' Last confirmed copies retained.')})
+        (state==='complete'&&!before.size?'':' Last confirmed copies retained.')})
     if(stop?.retryAt)refresh.notBefore=stop.retryAt
     else delete refresh.notBefore
     if(state==='complete')refresh.lastSuccessAt=finishedAt
