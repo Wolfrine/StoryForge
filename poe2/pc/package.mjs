@@ -10,7 +10,7 @@ const {outputFiles}=await build({
   target:'node22',format:'esm',write:false,packages:'external',legalComments:'none',
   charset:'utf8'
 })
-if(target==='daemon')for(const item of ['model.lua','insight.lua','wait-game.ps1'])atomic(join(output,item),readFileSync(join(project,'pc',item)))
+if(target==='daemon')for(const item of ['model.lua','insight.lua','wait-game.ps1','signin.vbs'])atomic(join(output,item),readFileSync(join(project,'pc',item)))
 atomic(join(output,target+'.mjs'),outputFiles[0].contents)
 console.log('Packaged',target,sha(outputFiles[0].contents))
 }

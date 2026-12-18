@@ -49,6 +49,7 @@ return function(b, args, refresh)
   end
   local baseline=measure(raw,true)
   out.base=baseline
+  out.target=b.configTab.input.enemyIsBoss or b.configTab.defaultState.enemyIsBoss
   out.mainGroup=groupNo
   local function run(over,detail)
     out.tests=out.tests+1
@@ -140,11 +141,23 @@ return function(b, args, refresh)
     end
     if not item.affixes or item.corrupted or not item.itemLevel or item.itemLevel<=0
       or (item.rarity~='RARE' and item.rarity~='MAGIC' and item.rarity~='NORMAL') then return end
+    -- Imported items lack reliable affix IDs. Exclude full items and
+    -- already present line families even if their numerical roll differs.
+    local existing={}
+    local function shape(line)
+      return line:gsub('%([%d%.%-]+%)','#'):gsub('[%d%.]+','#'):lower()
+    end
+    local explicit=item.explicitModLines or {}
+    if #explicit >= (item.rarity=='MAGIC' and 2 or 6) then return end
+    for _,line in ipairs(explicit) do
+      if line.line then existing[shape(line.line)]=true end
+    end
     local best={}
     for id,mod in pairs(item.affixes) do
       local line=mod[1]
       if (mod.type=='Prefix' or mod.type=='Suffix') and mod.group and mod.level and mod.level<=item.itemLevel
-        and type(line)=='string' and not mod[2] and (line:find('Damage') or line:find('Critical') or line:find('Level of')
+        and type(line)=='string' and not mod[2] and not existing[shape(line)] and item:GetModSpawnWeight(mod)>0
+        and (line:find('Damage') or line:find('Critical') or line:find('Level of')
         or line:find('Cast Speed') or line:find('Attack Speed')) and (not best[mod.group] or best[mod.group].level<mod.level) then
         best[mod.group]=mod
       end
@@ -160,9 +173,9 @@ return function(b, args, refresh)
         if text:find('[{}\n]') then return end
         local candidate=new("Item"):Item(source:gsub('%s+$','')..'\n'..text)
         candidate.id=item.id
-        if candidate.baseType~=item.baseType then return end
+        if candidate.baseName~=item.baseName then return end
         out.craftChecks=(out.craftChecks or 0)+1
-        improvement(out.craft,{slot=slot,affix=mod.type,level=mod.level,name=mod[1],example=text},replace(slot,candidate))
+        improvement(out.craft,{slot=slot,affix=mod.type,level=mod.level,name=mod[1],example=text,weight=item:GetModSpawnWeight(mod)},replace(slot,candidate))
       end)
     end
   end
@@ -211,13 +224,20 @@ return function(b, args, refresh)
             gemId=g.id,nameSpec=g.name,skillId=g.grantedEffectId}
           local m=try('gems',function() return run(nil) end)
           gems[idx]=old
-          improvement(out.supports,{name=g.name,replaces=old and old.gemData.name or nil,index=idx},m)
+          improvement(out.supports,{name=g.name,replaces=old and old.gemData.name or nil,index=idx,needsSocket=not old},m)
         end
       end
     end
   end
   try('supportScan',supports)
   local function uniques()
+    -- Headless PoB yields between item types. Let its own loader finish
+    -- before ranking, otherwise the available slots depend on startup order.
+    for _=1,512 do
+      if not main.uniqueDB.loading then break end
+      assert(main.onFrameFuncs.LoadItems, 'Unique catalogue unavailable')()
+    end
+    assert(not main.uniqueDB.loading, 'Incomplete unique catalogue')
     local all={}
     for _,it in pairs(main.uniqueDB.list) do
       if it.title and it.base and it.requirements and (it.requirements.level or 0)<=b.characterLevel
@@ -237,7 +257,7 @@ return function(b, args, refresh)
             local copy=new("Item"):Item(it:BuildRaw())
             copy.id=current.id
             out.uniqueChecks=(out.uniqueChecks or 0)+1
-            improvement(out.uniques,{slot=slot,name=it.title,base=it.baseType,level=it.requirements.level or 0},replace(slot,copy))
+            improvement(out.uniques,{slot=slot,name=it.title,base=it.baseName,level=it.requirements.level or 0},replace(slot,copy))
           end)
         end
       end

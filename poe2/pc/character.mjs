@@ -15,6 +15,8 @@ export const pack=v=>JSON.parse(JSON.stringify(v))
 // unchanged character into a new equipment revision.
 const importer=readFileSync(new URL('model.lua',import.meta.url),'utf8')
   .replace(/    if args\.analysis then\r?\n[^\n]+\n    end\r?\n/,'')
+  // The Lab-only quality correction never executes in the import path.
+  .replace(/      main\.defaultItemQuality=util\.new\('Item',change\.text\)\.quality or 0\r?\n/,'')
 export const modelVersion=sha(importer).slice(0,12)+'-3'
 export const snapshotPath=(id,rev)=>join(dataDir,'builds',id,rev+'.json')
 export function loadBuild(id,revision){

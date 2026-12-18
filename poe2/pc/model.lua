@@ -173,6 +173,7 @@ return function(ops,util)
       ops['gems.set']({group=change.group,index=1,gem=change.gem,level=group.gems[1].level})
       ops['skills.main']({group=change.group})
     elseif change.kind=='item' then
+      main.defaultItemQuality=util.new('Item',change.text).quality or 0
       local result=ops['items.add']({text=change.text,equip=change.slot})
       local dest=b.itemsTab.slots[change.slot]
       util.check(dest and dest.selItemId==result.id,'BAD_SLOT','Item was not equipped.')

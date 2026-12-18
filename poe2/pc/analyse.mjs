@@ -17,7 +17,13 @@ function buildReport(c,stored,market){
   const ranked=a=>list(a).filter(x=>x.after&&!x.after.block&&delta(x.after)>0).map(compare).sort(sort)
   const paths=ranked(r.paths).sort((a,b)=>b.perPoint-a.perPoint||sort(a,b)).slice(0,10)
   const supports=ranked(r.supports).slice(0,10)
-  const craft=ranked(r.craft).slice(0,8)
+  const distinct=new Set()
+  const craft=ranked(r.craft).filter(x=>{
+    const key=x.slot+'|'+x.example
+    if(distinct.has(key))return false
+    distinct.add(key)
+    return true
+  }).slice(0,8)
   const uniques=ranked(r.uniques).map(x=>({...x,price:priceOf(x,market,c.level)}))
   const values=uniques.filter(x=>x.price?.count>=3&&x.price.amount>0&&x.price.variants===1&&x.price.unit==='divine')
     .sort((a,b)=>b.gain/b.price.amount-a.gain/a.price.amount)
@@ -31,15 +37,17 @@ function buildReport(c,stored,market){
   if(r.base.block)warnings.push(r.base.block)
   if(r.base.crit===0&&primary?.supports.some(x=>x.enabled&&x.name==='Controlled Destruction'))
     warnings.push('Controlled Destruction prevents critical hits on '+primary.name+'.')
-  return {version,revision:c.revision,at,metric,skill:c.stats.mainSkill,group:r.mainGroup,base:r.base,boss:r.boss,skills,
+  const target=({None:'Normal enemy',Boss:'Standard Boss',Pinnacle:'Guardian/Pinnacle Boss',Uber:'Uber Pinnacle Boss'})[r.target]||'Saved PoB target'
+  return {version,revision:c.revision,at,metric,skill:c.stats.mainSkill,group:r.mainGroup,target,base:r.base,boss:r.boss,skills,
     links:list(r.supports).filter(x=>x.without).map(effects),lines:list(r.lines).map(effects).slice(0,180),
     paths,supports,craft,uniques:keep,bestValue:values[0]?.name,questStats,warnings:[...new Set(warnings)],
     tests:r.tests,counts:{items:r.uniqueChecks||0,craft:r.craftChecks||0,gems:r.gemChecks||0},incomplete:issues,errors:r.errors,
     market:{at:market?.at||null,stale:!!market?.stale,rate:market?.rate,categories:market?.categories||[]},
     assumptions:['Ranked within tested changes for the selected skill. Hit is average damage on a connecting hit. Attack estimates use the indicated hand.',
-      'Standard Boss is a separate PoB configuration. Enemy life, phasing, overlap, buffs and actual play are unknown.',
+      'Baseline and gains use '+target+'. Standard Boss is a separate PoB configuration. Enemy life, phasing, overlap, buffs and actual play are unknown.',
+      'A higher average hit does not guarantee a kill. Supports without a replacement require an open socket. Check support tier access and resource costs.',
       'Paths include travel. Check available points, attribute choices, socket availability and support requirements.',
-      'Craft lines model one added modifier at its upper roll. Slots, groups, weights, cost and roll odds are not guaranteed.',
+      'Craft lines model a single upper roll with positive spawn weight. Confirm open affixes and mod groups. Normal bases need upgrading. Cost and roll odds are unknown.',
       'PoB unique rolls and league price estimates can differ from listings. Switching the source of the selected skill is excluded.']}
 }
 export async function analyse(c){
