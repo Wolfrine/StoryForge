@@ -2,6 +2,7 @@ import {render} from './view.js'
 import {persist,restore,clearVault} from './vault.js'
 import {blank,compose,reconcile,receive,needed,command,receipt} from './read-model.mjs'
 
+if(location.pathname==='/poe2')history.replaceState(history.state,'','/poe2/')
 const root=document.getElementById('app')
 const supportsHost=['lumio-forge.web.app','lumio-forge.firebaseapp.com'].includes(location.hostname)
 const flags={standalone:matchMedia('(display-mode: standalone)').matches||!!navigator.standalone,phase:'loading',online:navigator.onLine,offline:false,installable:false,updateReady:false,busy:null,error:null}

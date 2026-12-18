@@ -6,13 +6,6 @@
       "**/.*",
       "**/node_modules/**"
     ],
-    "redirects": [
-      {
-        "source": "/poe2",
-        "destination": "/poe2/",
-        "type": 302
-      }
-    ],
     "rewrites": [
       {
         "source": "/poe2/**",
