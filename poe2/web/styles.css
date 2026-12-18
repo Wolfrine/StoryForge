@@ -1017,3 +1017,12 @@ body {background:var(--ink)}
   .question:has(.q-result) .q-main>strong{margin-bottom:.24rem}
   .q-result{font-size:.85rem;margin-left:.35rem;display:inline-block}
 }
+
+.hit-readout p{display:flex;align-items:baseline;justify-content:space-between;gap:.6rem}
+.hit-readout p small{font:400 .74rem/1.3 var(--sans);color:#d7d1c6}
+@media(max-width:48rem){
+ .hit-readout p{display:block}
+ .hit-readout p small{display:block;margin-top:.15rem;font-size:.67rem}
+ .hit-readout dl{flex:0 1 auto}
+ .hit-readout dd{overflow-wrap:normal}
+}

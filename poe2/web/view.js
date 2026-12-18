@@ -307,7 +307,7 @@ function hero(v,a){
     <div class="hero-copy"><p class="kicker">${profile(c)}</p>
       <h1 id="ledger-heading" tabindex="-1">${c.name}</h1>
       <p>${c.league}</p></div>
-    <div class="hit-readout"><p>${d.mainSkill}</p>
+    <div class="hit-readout"><p>${d.mainSkill}${a?.target?html`<small>${String(a.target).replace('Guardian/Pinnacle Boss','Pinnacle boss')}</small>`:''}</p>
       <dl>${stat(m.hand?'Hit · '+(m.hand==='Main hand'?'main':'off'):'Avg. hit',number(m.hit))}${stat('Crit',formatStat('crit',m.crit))}${stat('DPS',number(m.dps))}</dl>
     </div>
   </header>`
@@ -322,7 +322,7 @@ function power(v,a,effects){
     ${elements.length?html`<div class="mix">${elements.map(([type,val])=>html`<i class="type-${type}" style="flex:${Number(val)||0}"></i>`)}</div>
     <div class="mix-labels">${elements.map(([type,val])=>html`<span>${type} · ${number(val/total*100)}%</span>`)}</div>`:''}
     ${a?html`<div class="facts">
-      ${labelValue('Saved target',a.targetLabel||a.base?.targetLabel||'PoB default configuration',struck(m))}
+      ${labelValue('Saved target',a.target||a.targetLabel||'PoB default configuration',struck(m))}
       ${labelValue('Normal hit',hitRange(m.min,m.max),number(m.normal))}
       ${m.crit>0?labelValue('Critical hit',hitRange(m.critMin,m.critMax),number(m.critical)):''}
       ${a.boss?labelValue('Standard boss',a.boss.max>0?'Normal hit '+hitRange(a.boss.min,a.boss.max):'PoB target preset',struck(a.boss)):''}
@@ -345,8 +345,10 @@ function constraints(v,a,effects){
   const critLock=c.stats.crit===0&&g?.supports?.some(x=>x.enabled!==false&&x.name==='Controlled Destruction')
   const loss=effects.filter(x=>x.loss<0).sort((x,y)=>x.loss-y.loss)[0]
   const risks=g?.granted?'Replacing '+g.slot+' can remove '+g.name+'.':''
+  const chance=a?.base?.chance??c.stats.hitChance
   const first=c.stats.freeSpirit<0?'Spirit shortfall of '+number(-c.stats.freeSpirit)+'. Check reservations.':
-    critLock?'Controlled Destruction stops '+g.name+' from landing critical hits.':
+    chance>0&&chance<90?'Only '+number(chance)+'% chance to hit. Check accuracy against '+(a?.target||'this target')+'.':
+    critLock?'Controlled Destruction prevents critical hits.':
     loss?'Removing '+loss.line+' raises '+metricName(a)+' by '+number(-loss.loss)+'%.':
     zero.length?zero[0].line+' adds no measured damage to '+c.stats.mainSkill+'.':
     warn[0]||risks||(!a?'Only imported requirements are available.':'No blocking issue reported for '+c.stats.mainSkill+'.')
@@ -374,6 +376,7 @@ function costs(x,a){
   for(const [k,label] of [['life','life'],['es','shield'],['fire','fire resist'],['cold','cold resist'],['lightning','lightning resist'],['spirit','free Spirit'],['dps','DPS']]){
     if(finite(m?.[k])&&finite(a?.base[k])&&m[k]<a.base[k]-.01)lost.push(signed(m[k]-a.base[k])+' '+label)
   }
+  if(finite(m?.chance)&&m.chance<a?.base?.chance)lost.unshift(signed(m.chance-a.base.chance)+' pp hit chance')
   if(m?.cost>a?.base?.cost)lost.push('+'+number(m.cost-a.base.cost)+' mana cost')
   return lost.length?' · '+lost.slice(0,3).join(', '):''
 }
@@ -381,10 +384,11 @@ function upgrades(v,a){
   const paths=list(a?.paths),supports=list(a?.supports),uniques=list(a?.uniques)
   const best=[...paths,...supports,...uniques].sort((x,y)=>y.gain-x.gain)[0]
   const skill=a?.skill||v.c.stats.mainSkill, metric=metricName(a)
-  const find=best?choiceName(best)+(best.slot?' · '+best.slot:''):!a?'Waiting for a verified PoB comparison.':'No verified increase among the changes checked.'
-  const gain=best?positive(best.gain,' '+metric):null
+  const find=a?.base?.block?'Resolve '+a.base.block.toLowerCase()+' before ranking upgrades.':best?choiceName(best)+(best.slot?' · '+best.slot:''):!a?'Waiting for a verified PoB comparison.':'No verified increase among the changes checked.'
+  const gain=best&&!a?.base?.block?positive(best.gain,' '+metric):null
   const row=(x,detail)=>labelValue(x.name,detail+costs(x,a),positive(x.gain))
   return question(3,'What gives me the biggest damage increase?',find,gain,html`
+    ${a?.base?.block?hint('PoB reports a resource or attribute shortfall. Only candidates passing the model’s requirements are ranked.'):''}
     ${best?html`${labelValue(skill+' · '+metric,'Best tested single change',number(a.base[a.metric])+' → '+number(best.after[a.metric]))}`:''}
     ${paths.length?html`${cap('Passives by gain per point')}
       ${paths.slice(0,5).map(x=>html`<div class="path-choice">${row(x,number(x.perPoint)+'% per point · '+list(x.route).map(p=>p.name).join(' → '))}
@@ -393,7 +397,7 @@ function upgrades(v,a){
       ${supports.slice(0,5).map(x=>row(x,x.replaces?'Replace '+x.replaces:'Requires an open support socket'))}`:''}
     ${uniques.length?html`${cap('Equipment by damage')}
       ${uniques.slice(0,3).map(x=>row(x,x.slot+' · '+amount(x.price)))}`:''}
-    ${a?hint(number(a.tests)+' PoB calculations · '+metric+' change for '+skill+'. Check point, socket and attribute requirements.'):hint('The PC calculates this list from the saved build.')}
+    ${a?hint(number(a.tests)+' PoB calculations · '+metric+' change for '+skill+(a.target?' against '+a.target:'')+'. Check access to the gem tier, points, sockets and attributes.'):hint('The PC calculates this list from the saved build.')}
     ${button('page','Compare another change','lab','link','lab')}
   `)
 }
@@ -403,11 +407,11 @@ function shopping(v,a,effects){
   const keep=effects.filter(x=>x.slot&&x.loss>0).sort((x,y)=>y.loss-x.loss)[0]
   const g=mainGroup(v.c),market=a?.market
   const old=market?.stale||Date.now()-(market?.at||0)>7200000
-  const first=pick?pick.name+' · '+(pick.price?amount(pick.price).split(' · ')[0]+(old?' (older price)':''):pick.slot):craft.length?craft[0].slot+' · '+craft[0].name:keep?'Look for '+keep.line+' on '+keep.slot:g?.granted?'Keep a source of '+g.name+' when swapping '+g.slot+'.':'Compare a drop against '+v.c.stats.mainSkill+'.'
+  const first=a?.base?.block==='Insufficient Spirit'?'Review Spirit costs before spending currency.':pick?pick.name+' · '+(pick.price?amount(pick.price).split(' · ')[0]+(old?' (older price)':''):pick.slot):craft.length?craft[0].slot+' · '+craft[0].name:keep?'Look for '+keep.line+' on '+keep.slot:g?.granted?'Keep a source of '+g.name+' when swapping '+g.slot+'.':'Compare a drop against '+v.c.stats.mainSkill+'.'
   return question(4,'What should I look for, buy or craft?',first,pick?positive(pick.gain,' '+metricName(a)):null,html`
     ${gear.length?html`${cap(a.bestValue?'Unique upgrades · best value first':'Unique upgrades')}
       ${[pick,...gear.filter(x=>x!==pick)].slice(0,6).map(x=>labelValue(x.name,x.slot+' · '+amount(x.price)+costs(x,a),positive(x.gain)))}
-      ${hint('PoB uses a modelled roll. Prices vary by roll and availability.')}`:''}
+      ${hint('PoB uses a modelled roll. Prices vary by roll and availability. Gains are separate, even for two ring slots.')}`:''}
     ${market?.at?html`<p class="small">poe.ninja · ${v.c.league} · ${old?'Older prices · ':''}${stamp(market.at)}</p>`:hint('No verified unique price feed for this snapshot.')}
     ${market?.rate?.exPerDiv?hint(html`GGG exchange · 1 Divine ≈ ${number(market.rate.exPerDiv)} Exalted · ${stamp(market.rate.hour)}`):''}
     ${craft.length?html`${cap('Modifiers worth looking for')}
