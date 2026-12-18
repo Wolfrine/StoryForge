@@ -1,13 +1,13 @@
 import {render} from './view.js'
-import {persist,restore,clearVault} from './vault.js'
-import {blank,compose,reconcile,receive,needed,command,receipt} from './read-model.mjs'
+import {persist,restore,clearVault,vaultLifetime} from './vault.js'
+import {blank,compose,reconcile,receive,needed,command,receipt,cacheKey} from './read-model.mjs'
 
 if(location.pathname==='/poe2')history.replaceState(history.state,'','/poe2/')
 const root=document.getElementById('app')
 const supportsHost=['lumio-forge.web.app','lumio-forge.firebaseapp.com'].includes(location.hostname)
 const flags={standalone:matchMedia('(display-mode: standalone)').matches||!!navigator.standalone,phase:'loading',online:navigator.onLine,offline:false,installable:false,updateReady:false,busy:null,error:null}
 let cache=blank(), uid=null, channel, listenIndex, persistTimer, authEpoch=0, readEpoch=0, registration, promptInstall, updating
-let hiddenTimer, readTimer
+let hiddenTimer, readTimer, expiryTimer
 const pendingListeners=new Map(), sending=new Set()
 const buildsLoading=new Map()
 const notices='BroadcastChannel' in window?new BroadcastChannel('lumio-exile-signed-out'):null
@@ -16,15 +16,32 @@ function paint(patch={}){
   Object.assign(flags,patch)
   render(root,{...flags,...compose(cache)},actions)
 }
+function sealedStatus(copy){
+  const rows=copy.index.roster
+  const count=rows.filter(r=>r.revision&&copy.builds[cacheKey(r.id,r.revision)]&&copy.trees[r.treeVersion+'-'+copy.index.catalogVersion]).length
+  return {sealedAt:copy.validatedAt,sealedUntil:copy.validatedAt+vaultLifetime,sealedBuilds:count+' of '+rows.length}
+}
+function armExpiry(){
+  clearTimeout(expiryTimer)
+  if(!uid||!cache.validatedAt)return
+  expiryTimer=setTimeout(()=>{
+    if(!expired())armExpiry()
+  },Math.max(50,cache.validatedAt+vaultLifetime-Date.now()+1))
+}
 function later(){
   clearTimeout(persistTimer)
   if(!uid||!cache.validatedAt)return
   const epoch=authEpoch
-  persistTimer=setTimeout(()=>persist(uid,cache).then(()=>{
-    if(epoch===authEpoch&&uid&&flags.sealedAt!==cache.validatedAt)paint({sealedAt:cache.validatedAt})
-  }).catch(()=>{
-    if(epoch===authEpoch&&!flags.offline)paint({error:'This browser could not store the encrypted offline copy. Online access is still available.'})
-  }),230)
+  persistTimer=setTimeout(async()=>{
+    if(epoch!==authEpoch||!uid||!cache.index)return
+    const sealed=sealedStatus(cache)
+    try{
+      const written=await persist(uid,cache)
+      if(written&&epoch===authEpoch&&uid&&(flags.sealedAt!==sealed.sealedAt||flags.sealedBuilds!==sealed.sealedBuilds))paint(sealed)
+    }catch{
+      if(epoch===authEpoch)paint({error:'This browser could not update the encrypted offline copy. Reconnect and check device storage.'})
+    }
+  },230)
 }
 function disconnect(){
   ++readEpoch
@@ -37,9 +54,9 @@ function disconnect(){
 function lock(phase='signedOut',error=null){
   ++authEpoch
   disconnect()
-  clearTimeout(persistTimer)
+  clearTimeout(persistTimer);clearTimeout(expiryTimer)
   uid=null;cache=blank()
-  paint({phase,error,busy:null,offline:false,sealedAt:null})
+  paint({phase,error,busy:null,offline:false,sealedAt:null,sealedUntil:null,sealedBuilds:null})
 }
 async function logout(broadcast){
   lock()
@@ -133,6 +150,7 @@ function listen(){
     clearTimeout(readTimer)
     if(!data){problem({});return}
     try{reconcile(cache,data,Date.now())}catch{return problem({})}
+    armExpiry()
     const reset=flags.phase!=='ready'||flags.offline
     paint({phase:'ready',offline:false,online:true,...(reset?{error:null}:{})})
     later()
@@ -149,7 +167,8 @@ async function onAccount(id,issue){
   if(epoch!==authEpoch)return
   if(stored?.index?.schema===1){
     cache=stored
-    paint({phase:'ready',offline:true,sealedAt:stored.validatedAt})
+    armExpiry()
+    paint({phase:'ready',offline:true,...sealedStatus(stored)})
   }
   if(!navigator.onLine){
     if(!cache.index)paint({phase:'error',offline:true,error:'Open online once to verify your account and save a private copy on this device.'})
@@ -241,10 +260,15 @@ const actions={
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstall=e;paint({installable:true})})
 addEventListener('appinstalled',()=>{promptInstall=null;paint({installable:false})})
 function expired(){
-  if(!uid||!cache.validatedAt||Date.now()-cache.validatedAt<7*86400000&&Date.now()>=cache.validatedAt-60000)return false
+  if(!uid||!cache.validatedAt||Date.now()-cache.validatedAt<vaultLifetime&&Date.now()>=cache.validatedAt-60000)return false
   const current=uid
   lock('error','Your offline copy has expired. Reconnect to verify the account.')
-  void clearVault().catch(()=>{}).then(()=>{if(navigator.onLine&&!uid)void onAccount(current)})
+  const epoch=authEpoch
+  void clearVault().catch(()=>{}).then(()=>{
+    if(epoch!==authEpoch||uid||!channel?.isSignedIn(current))return
+    uid=current
+    if(navigator.onLine)listen()
+  })
   return true
 }
 addEventListener('offline',()=>{disconnect();if(!expired())paint({online:false,offline:!!cache.index})})

@@ -777,7 +777,8 @@ function account(v) {
     <dl class="rows">
       ${term('Offline launch',s.shellReady?'Ready':'Unconfirmed')}
       ${term('Encrypted copy',s.sealedAt?stamp(s.sealedAt,true):'Not confirmed')}
-      ${s.sealedAt?term('Offline access until',stamp(s.sealedAt+7*86400000,true)):''}
+      ${s.sealedBuilds?term('Builds with offline trees',s.sealedBuilds):''}
+      ${s.sealedUntil?term('Offline access until',stamp(s.sealedUntil,true)):''}
     </dl>
     ${accountTools(s)}
     <hr>

@@ -35,6 +35,7 @@ export async function connect(observer){
       }
       return signInWithPopup(auth,provider)
     },
+    isSignedIn:uid=>auth.currentUser?.uid===uid,
     logout:()=>signOut(auth),
     listen(uid,path,fn,error){
       return onSnapshot(address(uid,path),{includeMetadataChanges:true},s=>{
