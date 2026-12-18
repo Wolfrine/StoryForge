@@ -949,7 +949,8 @@ body {background:var(--ink)}
 .evidence>.btn.link,.path-choice .btn{padding-inline:0}
 .evidence-title{font-size:1.16rem;padding:.9rem 0 .4rem;color:var(--gold)}
 .measure {display:flex;align-items:center;justify-content:space-between;gap:.85rem;padding:.69rem 0;border-bottom:1px solid #ffffff12}
-.measure>span{max-width:48%;text-align:right}
+.measure>div{min-width:0}
+.measure>span{flex-shrink:0;max-width:48%;text-align:right}
 .measure strong{font-weight:500}
 .measure small{display:block;margin-top:.18rem}
 .facts{display:grid;grid-template-columns:1fr 1fr;gap:0 2.2rem}
