@@ -8,6 +8,14 @@ return function(b, args, refresh)
   local env=b.calcsTab.mainEnv
   local active=env.player.mainSkill
   local out={skills={},paths={},lines={},supports={},uniques={},craft={},errors={},tests=0}
+  -- Class starts can replace both the name and the stats at the same tree ID.
+  -- Read the loaded build before any experiment. Only differences leave the PC.
+  out.passiveInfo={}
+  for _,p in pairs(b.spec.nodes) do
+    if p.id and p.x and p.y and p.type~='OnlyImage' and not p.alloc then
+      out.passiveInfo[#out.passiveInfo+1]={id=p.id,name=p.dn or p.name or p.type,stats=p.sd or {}}
+    end
+  end
   local function try(stage,fn)
     local ok,res=pcall(fn)
     if ok then return res end

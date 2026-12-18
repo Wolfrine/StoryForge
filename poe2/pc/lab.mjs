@@ -34,10 +34,14 @@ export async function simulate(row,revision,change){
     const n=cat.nodes.find(n=>n.id===node)
     if(!n||typeof remove!=='boolean'||n.type==='start'||c.passives.includes(node)!==remove)throw fail('BAD_NODE')
     trial={kind:'passive',node,remove}
-    note=(remove?'Remove ':'Allocate ')+(c.allocations.find(a=>a.id===node)?.name||n.name)+' · '+node+'. PoB uses its default attribute choice where needed. A free point or refund may be required.'
   }else throw fail('BAD_CHANGE')
   const {before,after}=await calculate('lab',{xml,tree:c.treeVersion,change:trial})
   const left=statsFor(before), right=statsFor(after)
+  if(trial.kind==='passive'){
+    const actual=list((trial.remove?before:after).nodes).find(n=>n.id===trial.node)
+    if(!actual)throw fail('BAD_NODE')
+    note=(trial.remove?'Remove ':'Allocate ')+actual.name+' · '+trial.node+'. PoB uses its default attribute choice where needed. A free point or refund may be required.'
+  }
   if(trial.kind==='item'){
     const from=itemName(before,trial.slot)||'Empty slot', to=itemName(after,trial.slot)
     if(!to)throw fail('BAD_SLOT')

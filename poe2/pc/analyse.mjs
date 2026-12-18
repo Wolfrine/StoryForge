@@ -2,12 +2,24 @@ import {join} from 'node:path'
 import {readFileSync} from 'node:fs'
 import {sha,read,save,fail} from './runtime.mjs'
 import {dataDir,list} from './source.mjs'
-import {loadBuild} from './character.mjs'
+import {loadBuild,atlas} from './character.mjs'
 import {calculate} from './engine.mjs'
 import {prices,priceOf} from './market.mjs'
 const version=sha(readFileSync(new URL('insight.lua',import.meta.url))).slice(0,14)+'-1'
 const clean=x=>String(x??'').replace(/\^x[0-9a-f]{6}|\^\d/ig,'').replace(/\[(?:[^\[\]|]*\|)?([^\[\]]+)\]/g,'$1').trim()
 const round=v=>Math.round(v*1000)/1000
+function classOverrides(info,tree){
+  const generic=new Map(tree.nodes.map(node=>[node.id,node]))
+  const overrides=[]
+  for(const node of list(info)){
+    const base=generic.get(node.id)
+    if(!base)continue
+    const name=clean(node.name), stats=list(node.stats).map(clean)
+    if(name!==base.name||stats.length!==base.stats.length||stats.some((s,i)=>s!==base.stats[i]))
+      overrides.push({id:node.id,name,stats})
+  }
+  return overrides
+}
 function buildReport(c,stored,market){
   const {raw:r,at,questStats}=stored
   const metric=r.base.hit>0?'hit':'dps', start=r.base[metric]
@@ -41,6 +53,7 @@ function buildReport(c,stored,market){
   return {version,revision:c.revision,at,metric,skill:c.stats.mainSkill,group:r.mainGroup,target,base:r.base,boss:r.boss,skills,
     links:list(r.supports).filter(x=>x.without).map(effects),lines:list(r.lines).map(effects).slice(0,180),
     paths,supports,craft,uniques:keep,bestValue:values[0]?.name,questStats,warnings:[...new Set(warnings)],
+    passiveOverrides:r.passiveOverrides||[],
     tests:r.tests,counts:{items:r.uniqueChecks||0,craft:r.craftChecks||0,gems:r.gemChecks||0},incomplete:issues,errors:r.errors,
     market:{at:market?.at||null,stale:!!market?.stale,rate:market?.rate,categories:market?.categories||[]},
     assumptions:['Ranked within tested changes for the selected skill. Hit is average damage on a connecting hit. Attack estimates use the indicated hand.',
@@ -61,6 +74,9 @@ export async function analyse(c){
       throw fail('INVALID_ANALYSIS')
     if(c.stats.hit>0&&(!raw.base.hit||Math.abs(raw.base.hit-c.stats.hit)>Math.max(.01,c.stats.hit*.001)))throw fail('BASELINE_CHANGED')
     if(loadBuild(c.id,c.revision).xmlHash!==build.xmlHash)throw fail('COPY_CHANGED')
+    if(!list(raw.passiveInfo).length)throw fail('MISSING_PASSIVE_INFO')
+    raw.passiveOverrides=classOverrides(raw.passiveInfo,await atlas(c.treeVersion))
+    delete raw.passiveInfo
     saved={version,raw,at:Date.now(),xmlHash:build.xmlHash,questStats:list(build.sourcePassives?.quest_stats).map(clean)}
     save(file,saved)
   }

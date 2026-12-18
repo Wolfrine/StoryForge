@@ -547,10 +547,22 @@ function skills(v){
     })}</div>${groups.length?'':notice('No skills recorded.')}`
 }
 function treeModel(v) {
-  const key=[v.id,v.c?.revision,v.c?.treeVersion,list(v.c?.passives).join(',')].join('|')
+  const analysis=analysisFor(v.c)
+  const key=[v.id,v.c?.revision,v.c?.treeVersion,analysis?.at,list(v.c?.passives).join(',')].join('|')
   if(v.graphKey!==key||v.graphSource!==v.state.tree) {
     v.graphKey=key;v.graphSource=v.state.tree
     v.graph=graphFor(v.state.tree,list(v.c?.passives))
+    // Keep the shared atlas immutable. A class can replace an entire starting
+    // branch. Older reports only include the matching names along ranked paths.
+    const overrides=list(analysis?.passiveOverrides)
+    for(const entry of overrides){
+      const node=v.graph.byId.get(Number(entry.id))
+      if(node&&!node.allocated){node.name=entry.name;node.stats=list(entry.stats)}
+    }
+    if(!analysis?.passiveOverrides)for(const path of list(analysis?.paths))for(const entry of list(path.route)){
+      const node=v.graph.byId.get(Number(entry.id))
+      if(node&&!node.allocated&&entry.name&&node.name!==entry.name){node.name=entry.name;node.stats=[]}
+    }
     // Keep catalogue coordinates, edges and types. The imported choice is character-specific.
     for(const entry of list(v.c?.allocations)){
       const node=v.graph.byId.get(Number(entry.id))

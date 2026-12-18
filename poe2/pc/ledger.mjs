@@ -84,6 +84,8 @@ export class Ledger {
           row.analysisRevision===row.revision&&!row.analysisError)continue
         const last=this.index.events.find(ev=>ev.results.some(r=>r.id===row.id&&r.revision===row.revision))
         const doc=pack({...c,analysis:a,source:last?.source||'initial',session:last?.session||null,run:last?.id})
+        const overrides=new Map(a.passiveOverrides.map(entry=>[entry.id,entry]))
+        for(const node of doc.adjacent||[])if(overrides.has(node.id))Object.assign(node,overrides.get(node.id))
         if(Buffer.byteLength(JSON.stringify(doc))>820000)throw fail('TOO_LARGE')
         docs.push(['characters/'+row.id,doc])
         Object.assign(row,{analysisAt:a.at,analysisRevision:row.revision,priceAt:a.market.at,priceStale:a.market.stale,summary:summary(doc)})
